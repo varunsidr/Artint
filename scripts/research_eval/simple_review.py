@@ -24,8 +24,8 @@ const data=JSON.parse(document.getElementById('payload').textContent),corpus=dat
 const originals=new Map(corpus.cases.map(c=>[c.id,c])),sources=new Map(corpus.sources.map(s=>[s.id,s]));
 const $=id=>document.getElementById(id),clone=v=>JSON.parse(JSON.stringify(v)),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
-const storageKey='artint-quick-review-v1-'+data.review.proposal_sha256,limit=5;
-let review=clone(data.review),page=0,dirty=false;
+const storageKey='artint-quick-review-v1-'+data.review.proposal_sha256+(data.resume_sha256?'-'+data.resume_sha256:''),limit=5;
+let review=clone(data.review),page=data.start_page||0,dirty=false;
 function status(text,error=false){$('status').textContent=text;$('status').className=error?'warning':'muted'}
 function validate(next){
  if(!next||next.proposal_sha256!==data.review.proposal_sha256||!Array.isArray(next.judgments)||next.judgments.length!==proposals.length)throw Error('This file belongs to a different set of questions.');

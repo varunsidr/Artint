@@ -111,10 +111,11 @@ def test_changed_article_text_gets_new_embeddings(article):
     assert 'revised article' in client.embed.call_args.args[1][0]
 
 
-def test_unanswerable_question_has_no_generated_claims(article):
+@pytest.mark.parametrize('claims', [[], [{'text': 'Related context', 'sources': ['science:P1']}]])
+def test_unanswerable_question_has_no_generated_claims(article, claims):
     client = Mock()
     client.embed.return_value = [[1.0, 0.0], [0.0, 1.0]]
-    client.generate.return_value = {'supported': False, 'claims': []}
+    client.generate.return_value = {'decision': 'insufficient_evidence', 'claims': claims}
     result = answer_question('Who won the football match?', [article], 'chat', 'embedding', client)
     assert result['supported'] is False
     assert result['claims'] == []
@@ -124,7 +125,7 @@ def test_unanswerable_question_has_no_generated_claims(article):
 def test_inconsistent_answer_is_rejected(article):
     client = Mock()
     client.embed.return_value = [[1.0, 0.0], [1.0, 0.0]]
-    client.generate.return_value = {'supported': True, 'claims': []}
+    client.generate.return_value = {'decision': 'answered', 'claims': []}
     with pytest.raises(IntelligenceError, match='inconsistent answer'):
         answer_question('What changed?', [article], 'chat', 'embedding', client)
 
@@ -341,7 +342,7 @@ def test_saved_analysis_and_research_trace_include_actual_context(article):
     assert saved['generation']['prompt_tokens'] == 240
     client.embed = Mock(return_value=[[1., 1.], [1., 1.]])
     claim = {'text': 'Reported glass research.', 'sources': [article_passages(article)[0]['id']]}
-    reply = response({'supported': True, 'claims': [claim]})
+    reply = response({'decision': 'answered', 'claims': [claim]})
     reply.json.return_value.update(prompt_eval_count=350, eval_count=35)
     with patch('app.intelligence.requests.request', return_value=reply):
         answer = answer_question('What is reported?', [article], 'chat', 'embed', client)
@@ -418,7 +419,7 @@ def test_returned_generation_metadata_is_detached_from_client_state(article, kin
         result = analyze_article(article, 'chat', client)
     else:
         client.embed.return_value = [[1.0, 1.0], [1.0, 1.0]]
-        client.generate.return_value = {'supported': False, 'claims': []}
+        client.generate.return_value = {'decision': 'insufficient_evidence', 'claims': []}
         result = answer_question('What was reported?', [article], 'chat', 'embed', client)
     original = copy.deepcopy(result['generation'])
     client.last_generation['request_identity']['model_digest'] = 'a' * 64

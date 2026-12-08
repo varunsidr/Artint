@@ -177,7 +177,7 @@ def _research_answer(answer, reused=False, key_prefix='research'):
         models = [answer.get('model'), source_scope.get('embedding_model')]
         st.caption('Result models: ' + literal_markdown(' / '.join(dict.fromkeys(value for value in models if isinstance(value, str) and value))))
     if answer.get('supported') is False:
-        st.info('These articles do not contain enough evidence to answer this question.')
+        st.info('The retrieved passages do not provide enough evidence to answer this question.')
     passages = answer['passages']
     by_id = {passage['id']: passage for passage in passages}
     labels = {p['id']: f'Source {index:02}' for index, p in enumerate(passages, 1)}

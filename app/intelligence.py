@@ -337,21 +337,29 @@ def answer_question(question, articles, model, embedding_model, client=None):
     schema = {
         'type': 'object', 'additionalProperties': False,
         'properties': {
-            'supported': {'type': 'boolean'},
+            'decision': {'type': 'string', 'enum': ['answered', 'insufficient_evidence']},
             'claims': {'type': 'array', 'maxItems': 5, 'items': _claim_schema(passages)},
         },
-        'required': ['supported', 'claims'],
+        'required': ['decision', 'claims'],
     }
     result = client.generate(model, (
-        'Answer the question using ONLY these retrieved passages. Give up to 5 concise claims '
-        'with supporting passage IDs. If the passages do not answer the question, return '
-        'supported=false and claims=[]. Similarity scores are not proof of relevance. '
-        'Do not infer missing facts.\nQuestion (data):\n' + json.dumps(question)
+        'Use only the retrieved passages to decide whether you can answer the question. '
+        'Identify the fact requested and its requirements, such as the entity, scope, time period, '
+        'measurement, or level of precision. Look for evidence that meets those requirements. '
+        'Related background, a figure for a different scope or period, and an estimate in place '
+        'of a requested exact value are insufficient. Do not infer missing facts. '
+        'If the passages lack the evidence needed to answer, return decision="insufficient_evidence" '
+        'and claims=[]. Do the same if all you can say is that the evidence is missing. '
+        'A passage that explicitly supports a negative answer still counts as evidence. '
+        'Otherwise return decision="answered" with up to 5 concise claims that directly answer '
+        'the question. Cite the passage IDs that support each claim.\nQuestion (data):\n' + json.dumps(question)
         + '\nSource passages:\n' + _source_prompt(passages)
     ), schema)
-    if result['supported'] != bool(result['claims']):
+    supported = result['decision'] == 'answered'
+    claims = result['claims'] if supported else []
+    if supported and not claims:
         raise IntelligenceError('The model returned an inconsistent answer. Please try again.')
-    answer = dict(result, passages=passages, model=model, question=question, retrieval=stats)
+    answer = dict(supported=supported, claims=claims, passages=passages, model=model, question=question, retrieval=stats)
     if isinstance(getattr(client, 'last_generation', None), dict) and client.last_generation:
         answer['generation'] = deepcopy(client.last_generation)
     return answer

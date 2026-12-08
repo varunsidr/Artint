@@ -67,6 +67,7 @@ def main(argv=None):
     batch.add_argument('--corpus', type=Path, required=True)
     batch.add_argument('--suggestions', type=Path, required=True)
     batch.add_argument('--output', type=Path, required=True)
+    batch.add_argument('--resume-review', type=Path, help='Validate and retain existing partial human progress in a new packet.')
     apply = commands.add_parser('apply-gold-review', help='Validate declared human decisions and write a new reviewed corpus, preserving exclusions.')
     apply.add_argument('--corpus', type=Path, required=True)
     apply.add_argument('--review', type=Path, required=True)
@@ -109,7 +110,7 @@ def main(argv=None):
         elif command == 'prepare-gold-review':
             result = prepare_gold_review(args['corpus'], args['output'])
         elif command == 'prepare-batch-review':
-            result = prepare_batch_review(args['corpus'], args['suggestions'], args['output'])
+            result = prepare_batch_review(args['corpus'], args['suggestions'], args['output'], resume_review=args['resume_review'])
         elif command == 'apply-gold-review':
             result = apply_gold_review(args['corpus'], args['review'], args['output'], second_review=args['second_review'])
         else:

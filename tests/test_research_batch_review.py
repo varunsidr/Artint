@@ -36,6 +36,123 @@ def packet(tmp_path):
     return corpus, suggestions, cpath, spath
 
 
+def saved_progress(packet, tmp_path):
+    _, suggestions, cpath, spath = packet
+    prepare_batch_review(cpath, spath, tmp_path / 'original')
+    review = read_json(tmp_path / 'original/gold-review.json')
+    review.update(review_kind='human', reviewer='Fictional reviewer', reviewed_at='2026-11-17T10:00:00Z')
+    review['judgments'][0]['decision'] = 'accept'
+    review['judgments'][1]['case'] = copy.deepcopy(suggestions['judgments'][1]['case'])
+    review['judgments'][1]['notes'] = '[Needs changes] Preserve this pending edit.'
+    path = tmp_path / 'progress.json'
+    write_json(path, review)
+    return review, path
+
+
+def test_resume_retains_decisions_pending_edits_and_all_page_payloads(packet, tmp_path):
+    corpus, _, cpath, spath = packet
+    expected, progress = saved_progress(packet, tmp_path)
+    # The backend accepts any judgment order; browser payloads must use corpus order.
+    reordered = copy.deepcopy(expected)
+    reordered['judgments'].reverse()
+    progress.write_text(json.dumps(reordered), encoding='utf-8')
+    before = progress.read_bytes(), cpath.read_bytes(), spath.read_bytes()
+    out = tmp_path / 'resumed'
+    assert main(['prepare-batch-review', '--corpus', str(cpath), '--suggestions', str(spath),
+                 '--resume-review', str(progress), '--output', str(out)]) == 0
+    assert read_json(out / 'gold-review.json') == expected
+    summary = read_json(out / 'batch-summary.json')
+    assert summary['resumed_decisions'] == 1 and summary['pending_cases'] == 2
+    assert summary['human_labels_created'] == 0 and not summary['source_grouping_reviewed']
+    import re
+    for name in ('start-review.html', 'batch-review.html'):
+        html = (out / name).read_text(encoding='utf-8')
+        payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S)[1])
+        assert payload['review'] == expected
+        assert payload['resume_sha256'] == digest(encoded(expected))
+    assert 'Fictional reviewer' in (out / 'review.html').read_text(encoding='utf-8')
+    assert (progress.read_bytes(), cpath.read_bytes(), spath.read_bytes()) == before
+    with pytest.raises(EvaluationError, match='Review every case'):
+        _gold_review(corpus, expected, require_complete=True)
+
+
+@pytest.mark.parametrize('change', ['proposal', 'provenance', 'scope', 'span'])
+def test_invalid_resume_rejected_before_output_is_created(packet, tmp_path, change):
+    _, _, cpath, spath = packet
+    review, progress = saved_progress(packet, tmp_path)
+    if change == 'proposal':
+        review['proposal_sha256'] = '0' * 64
+    elif change == 'provenance':
+        review['reviewer'] = ''
+    elif change == 'scope':
+        review['judgments'][1]['case']['source_ids'] = []
+    else:
+        review['judgments'][1]['case']['evidence'][0]['quote'] = 'Not in the source'
+    progress.write_text(json.dumps(review), encoding='utf-8')
+    out = tmp_path / 'invalid-resume'
+    with pytest.raises(EvaluationError):
+        prepare_batch_review(cpath, spath, out, resume_review=progress)
+    assert not out.exists()
+
+
+@pytest.mark.skipif(os.getenv('RUN_BROWSER_TESTS') != '1', reason='Opt-in actual browser workflow')
+def test_resumed_browser_opens_pending_page_and_ignores_older_seed_autosave(packet, tmp_path):
+    import asyncio
+    from playwright.async_api import async_playwright
+    from app.browser_render import _launch
+
+    corpus, suggestions, _, _ = packet
+    for index in range(6):
+        case = copy.deepcopy(corpus['cases'][0])
+        case['id'] = f'resume-{index}'
+        corpus['cases'].append(case)
+        suggestions['judgments'].append(dict(case_id=case['id'], case_sha256=digest(encoded(case)),
+            case=copy.deepcopy(case), suggested_action='keep', priority='normal', notes='Fictional fixture.'))
+    suggestions['proposal_sha256'] = digest(encoded(corpus))
+    cpath, spath = tmp_path / 'nine.json', tmp_path / 'nine-suggestions.json'
+    write_json(cpath, corpus)
+    write_json(spath, suggestions)
+    prepare_batch_review(cpath, spath, tmp_path / 'seed')
+    old = read_json(tmp_path / 'seed/gold-review.json')
+    resumed = copy.deepcopy(old)
+    resumed.update(review_kind='human', reviewer='Fictional browser fixture', reviewed_at='2026-11-17T10:00:00Z')
+    for row in resumed['judgments'][:6]:
+        row['decision'] = 'accept'
+    progress = tmp_path / 'browser-progress.json'
+    write_json(progress, resumed)
+    out = tmp_path / 'resumed-browser'
+    prepare_batch_review(cpath, spath, out, resume_review=progress)
+
+    async def exercise():
+        async with async_playwright() as playwright:
+            browser = await _launch(playwright)
+            try:
+                page = await browser.new_page(accept_downloads=True)
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                key = 'artint-quick-review-v1-' + old['proposal_sha256']
+                await page.add_init_script('localStorage.setItem(' + json.dumps(key) + ',' +
+                    json.dumps(json.dumps(dict(review=old, page=0))) + ');')
+                await page.goto((out / 'start-review.html').as_uri())
+                assert await page.locator('#progress').inner_text() == '6 of 9 confirmed'
+                assert await page.locator('.card').first.get_attribute('data-case-id') == corpus['cases'][5]['id']
+                assert await page.locator('#reviewer').input_value() == resumed['reviewer']
+                async with page.expect_download() as downloaded:
+                    await page.locator('#export').click()
+                saved = tmp_path / 'resumed-export.json'
+                await (await downloaded.value).save_as(saved)
+                exported = read_json(saved)
+                assert exported['judgments'] == resumed['judgments']
+                assert not exported['source_grouping_reviewed']
+                _gold_review(corpus, exported, require_complete=False)
+                await page.reload()
+                assert await page.locator('#progress').inner_text() == '6 of 9 confirmed'
+                assert errors == []
+            finally:
+                await browser.close()
+    asyncio.run(exercise())
+
+
 def test_prepare_batch_keeps_originals_and_all_decisions_pending(packet, tmp_path):
     corpus, suggestions, cpath, spath = packet
     before = cpath.read_bytes(), spath.read_bytes()

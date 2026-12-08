@@ -10,7 +10,7 @@ from scripts.research_eval.contracts import (
     EvaluationError, SHA, IDENTIFIER, obj, array, string, digest, encoded,
     load_corpus, read_json, validate_corpus, write_json,
 )
-from scripts.research_eval.development import prepare_gold_review
+from scripts.research_eval.development import prepare_gold_review, _gold_review
 from scripts.research_eval.simple_review import PAGE as SIMPLE_PAGE
 
 
@@ -54,24 +54,45 @@ def validate_suggestions(corpus, suggestions):
     return [by_id[c['id']] for c in corpus['cases']]
 
 
-def prepare_batch_review(corpus_path, suggestions_path, output):
+def prepare_batch_review(corpus_path, suggestions_path, output, *, resume_review=None):
     corpus = load_corpus(corpus_path)
     suggestions = read_json(suggestions_path, 16 * 1024 * 1024)
     rows = validate_suggestions(corpus, suggestions)
+    resumed = None
+    if resume_review is not None:
+        resumed = read_json(resume_review, 64 * 1024 * 1024)
+        _gold_review(corpus, resumed, require_complete=False)
+        # Browser rows use proposal order; valid exports may use another order.
+        by_id = {row['case_id']: row for row in resumed['judgments']}
+        resumed['judgments'] = [by_id[case['id']] for case in corpus['cases']]
     # Validate everything before creating the new destination. Existing packets
     # and the original proposal are never overwritten.
     output = Path(output)
     prepare_gold_review(corpus_path, output)
     review = read_json(output / 'gold-review.json')
+    if resumed is not None:
+        review = resumed
+        # This seed was just created in the new owned output directory.
+        (output / 'gold-review.json').write_text(json.dumps(review, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        from scripts.research_eval.gold_page import render_gold_page
+        (output / 'review.html').write_text(render_gold_page(corpus, review), encoding='utf-8')
     suggestions = dict(suggestions, judgments=rows)
     write_json(output / 'suggestions.json', suggestions)
-    payload = json.dumps(dict(corpus=corpus, review=review, suggestions=suggestions), ensure_ascii=False).replace('<', '\\u003c')
+    payload_data = dict(corpus=corpus, review=review, suggestions=suggestions)
+    if resumed is not None:
+        first_pending = next((i for i, row in enumerate(review['judgments']) if row['decision'] == 'pending'), 0)
+        # Isolate a resumed packet from stale autosave belonging to an older seed.
+        payload_data.update(start_page=first_pending // 5, resume_sha256=digest(encoded(review)))
+    payload = json.dumps(payload_data, ensure_ascii=False).replace('<', '\\u003c')
     (output / 'batch-review.html').write_text(PAGE.replace('PAYLOAD_JSON', payload), encoding='utf-8')
     (output / 'start-review.html').write_text(SIMPLE_PAGE.replace('PAYLOAD_JSON', payload), encoding='utf-8')
     counts = dict(Counter(r['suggested_action'] for r in rows))
     result = dict(cases=len(rows), source_families=len({c['story_group'] for c in corpus['cases']}),
         suggested_actions=counts, high_priority=sum(r['priority'] == 'high' for r in rows),
         human_labels_created=0, quality_gate='not_established', output=str(output))
+    result.update(resumed_decisions=sum(row['decision'] != 'pending' for row in review['judgments']),
+                  pending_cases=sum(row['decision'] == 'pending' for row in review['judgments']),
+                  source_grouping_reviewed=review['source_grouping_reviewed'])
     write_json(output / 'batch-summary.json', result)
     (output / 'START_HERE.md').write_text(
         '# Quick review\n\nOpen `start-review.html` in a browser. Enter your name. '
@@ -92,6 +113,14 @@ def prepare_batch_review(corpus_path, suggestions_path, output):
         'The download uses the existing gold-review format; apply it to a NEW corpus through `apply-gold-review` only after '
         'all cases and grouping have actually been reviewed. AI suggestions are not human approvals or quality scores.\n',
         encoding='utf-8')
+    if resumed is not None:
+        instructions = output / 'START_HERE.md'
+        body = instructions.read_text(encoding='utf-8').replace('All cases start pending.',
+            'This packet retains the supplied decisions, pending edits, notes and grouping status.')
+        instructions.write_text(body + f'\nResumed {result["resumed_decisions"]} existing decisions; '
+            f'{result["pending_cases"]} cases remain pending. The quick page starts at the first pending '
+            'question page. No new human labels were created. Browser autosave uses a separate key '
+            'for this resume snapshot; download newer progress before preparing another packet.\n', encoding='utf-8')
     return result
 
 

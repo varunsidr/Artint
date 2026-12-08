@@ -6,9 +6,13 @@ Changes under **Unreleased** have not been included in a tagged release. Verific
 
 ### Fixed
 
+- Research answers make an explicit insufficient-evidence decision when the retrieved passages lack the requested fact. The dashboard renders that decision as an abstention and leaves the retrieved passages available to inspect. In a paired local Qwen run, abstentions on the 20 unanswerable development questions rose from 15 to 20. Both runs returned claims for all 40 answerable questions and retrieved the same ranked passages for all 60 cases. Independent claim grading and held-out testing are pending.
+
 - Topic-map selections open the matching theme panel after the finer-subtopic panel-identity change. Expanders now track their open state, and actual map events update that state without reopening manually closed panels during source/window browsing. The original live topic acceptance assertion is retained, with regression coverage for map changes and manual state preservation.
 
 ### Added
+
+- `prepare-batch-review --resume-review` validates and seeds an existing partial human review into a new offline packet, preserving decisions, pending edits/notes and grouping status. The quick page starts at the first pending page and isolates autosave from older resume snapshots. AI-1 preparation inventoried existing corpora/runs and generated a resumed private packet; real-source quality review remains pending. Targeted development/batch-review checks passed **41 tests with browser checks enabled**; no full-suite, new live-model or hosted-CI result is claimed.
 
 - Finer topic discovery inside each parent theme: one bounded leaf-density refit reuses the original article vectors, retains parent membership and explicitly lists members without a subtopic. Source browsing filters by subtopic or remaining members without new inference; unassigned sources now open in the reader. Generic reporting words are excluded from keyword labels. Version-2 exports retain the version-1 embedding cache identity and older results remain readable. Candidate subtopics still require human usefulness review.
 
@@ -43,6 +47,8 @@ Changes under **Unreleased** have not been included in a tagged release. Verific
 - Prospective extraction-cohort freezing and phase/hash-bound human review, eligibility accounting, second-review disagreement reports and explicit unresolved quality gates.
 
 ### Changed
+
+- Updated the development plan for an applied AI focus: reviewed baseline, measured hybrid retrieval/reranking experiments, evidence-faithful answers, a 2-5-source comparison workflow, topic-navigation refinement and user usefulness evidence. Added a Sol handoff with bounded packages, acceptance criteria and a resume ledger. Documentation only; no new AI capability or quality result is claimed.
 
 - Detach nested generation metadata from client state before returning article analyses and research answers, so later client-state changes cannot alter an earlier result's metadata.
 

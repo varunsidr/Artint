@@ -26,7 +26,7 @@ def test_observer_preserves_context_attempts_for_success_and_failure(failure):
         request_identity=dict(version='ollama-chat-request-v1', messages_sha256='a' * 64),
         attempts=[dict(context_window=8192, status='context_exceeded', request_sha256='b' * 64,
                        options={'num_ctx': 8192})])
-    delegate.generate.return_value = {'supported': False, 'claims': []}
+    delegate.generate.return_value = {'decision': 'insufficient_evidence', 'claims': []}
     if failure:
         delegate.generate.side_effect = IntelligenceError('16K context exceeded')
     observed = ObservedClient(delegate)

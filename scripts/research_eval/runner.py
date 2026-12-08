@@ -65,7 +65,7 @@ class FixtureClient:
             passage = matching[0]
             first = re.split(r'(?<=[.!?])\s+', passage['text'], maxsplit=1)[0]
             claims.append(dict(text=first, sources=[passage['id']]))
-        result = dict(supported=bool(claims), claims=claims)
+        result = dict(decision='answered' if claims else 'insufficient_evidence', claims=claims)
         validate(result, schema)
         return result
 
