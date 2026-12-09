@@ -86,6 +86,10 @@ def validate_result(result):
         for key, value in trace.items():
             if key == 'retrieval_seconds':
                 valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+            elif key == 'ranking':
+                valid = value in ('semantic', 'hybrid')
+            elif key == 'cache_policy':
+                valid = value in ('model-digest', 'uncached')
             else:
                 valid = type(value) is int and value >= 0
             if not valid:
@@ -101,6 +105,8 @@ def validate_result(result):
             _ident(ident)
         if len(set(values)) != len(values):
             raise ValueError('Research contains duplicate selected sources.')
+        if key in scope and isinstance(result.get('comparison'), dict) and values != result['comparison'].get('article_ids'):
+            raise ValueError('Comparison sources do not match the original selection.')
     fingerprints = scope.get('source_fingerprints', {})
     if not isinstance(fingerprints, dict) or len(fingerprints) > 100:
         raise ValueError('Research contains invalid source revisions.')

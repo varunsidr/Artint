@@ -6,7 +6,6 @@ from html import escape
 from pathlib import Path
 
 import streamlit as st
-from markdown_it import MarkdownIt
 
 from app.intelligence import ANALYSIS_VERSION
 from app.capture_quality import saved_quality
@@ -15,6 +14,7 @@ from app.annotation_view import render_annotations
 from app.backup_view import backup_dialog, open_backup
 from app.storage import get_article, library_page, load_insight
 from app.library_filters import clear_filters, render_controls
+from app.reading_text import map_source_spans, reading_parser
 from app.exports import metadata_csv, page_pdf_zip, pdf_download_name
 from app.ui import (
     display_date, empty_state, metrics, navigate, page_header, publisher,
@@ -26,24 +26,16 @@ from app.ui import (
 def _reading_html(text, highlights=None):
     # Streamlit Markdown interprets paired currency dollar signs as mathematics.
     # CommonMark keeps prose literal and preserves extraction paragraph breaks.
-    parser = MarkdownIt('commonmark', {'html': False, 'breaks': True}).enable('table').disable('image')
+    parser = reading_parser()
     tokens = parser.parse(text)
     ranges = [(item['start_offset'], item['end_offset']) for item in highlights or [] if item.get('current')]
-    line_offsets, position = [0], 0
-    for line in text.splitlines(keepends=True):
-        position += len(line); line_offsets.append(position)
+    if ranges:
+        map_source_spans(text, tokens)
     for token in tokens:
-        cursor = line_offsets[token.map[0]] if token.map else 0
-        limit = line_offsets[min(token.map[1], len(line_offsets)-1)] if token.map else len(text)
         for child in token.children or []:
             if child.type == 'link_open':
                 child.attrSet('target', '_blank')
                 child.attrSet('rel', 'noopener noreferrer')
-            if ranges and child.type in ('text', 'code_inline'):
-                found = text.find(child.content, cursor, limit)
-                if found >= 0:
-                    child.meta['source_span'] = (found, found + len(child.content))
-                    cursor = found + len(child.content)
     if ranges:
         def marked_text(children, index, options, environment):
             child = children[index]

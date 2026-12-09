@@ -137,7 +137,7 @@ def model_observation(before, after):
     return dict(version='ollama-model-observation-v1', state=state,
         before=deepcopy(before), after=deepcopy(after),
         notice='Selected installed-manifest observations only; stable digests do not verify the weights '
-               'used by inference, server defaults or reused embeddings. Embedding cache keys remain model tags.')
+               'used by inference or server defaults. Retrieval checks the embedding manifest separately for cache reuse.')
 
 
 def inspect_ollama(base_url=None, *, chat_model='qwen3:8b', embedding_model='qwen3-embedding:0.6b'):

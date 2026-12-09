@@ -32,6 +32,8 @@ Start Ollama and install the existing models first. This example selects three d
 
 Omit the `--case` options to run all 24. Defaults are `qwen3:8b`, `qwen3-embedding:0.6b`, and `http://127.0.0.1:11434`. `--model`, `--embedding-model`, `--base-url` and `--timeout` configure a run explicitly; the CLI does not silently inherit `OLLAMA_BASE_URL`. Source passages are sent to the chosen endpoint only with `--engine ollama`. It does not pull models, start services or change model defaults.
 
+Use `--ranking hybrid` to evaluate scoped keyword and vector rank fusion. The default is `--ranking semantic`. For a paired answer comparison, keep the corpus, model settings and six-passage budget fixed. Each run records the ranking and cache policy in its report.
+
 The harness records installed model digests/details before and after execution, the Ollama runtime version when available, actual chat/embedding request settings, Python/dependency/platform identity and source fingerprints. Answer rows also retain the generation-policy version, estimated budget, actual context/token counts when reported, and context-attempt outcomes, including failed context attempts. Requests explicitly disable truncation/context shifting; generation checks the runtime floor before inference. Model inventory uses Ollama's [list-models API](https://docs.ollama.com/api/tags); runtime version uses the [documented version endpoint](https://github.com/ollama/ollama/blob/main/docs/api.md#version). A changed model identity makes the run invalid. Missing models or connection failures produce explicit failed case rows and a nonzero CLI exit code.
 
 `--cache cold` creates a new embedding cache per case/repeat. It does **not** clear OS caches or unload an already resident model. `--cache shared` reuses one isolated cache across questions; report rows show actual hits, creations and embedding calls. `--repeats 2` repeats the selected cases; 1–5 repeats and at most 1,000 total case/repeat observations are allowed. Repetitions are not independent samples.
@@ -58,7 +60,7 @@ Each snapshot retains its UTC observation time, selected names, installed/unknow
 
 Changed inventories produce a visible run warning; incomplete observations produce a short notice. These conditions also travel with the Markdown brief, while full snapshots/details remain in JSON, saved research and portable backups. Saved results retain the original observation offline. A fresh result takes new observations without rewriting the previous result. A failed new inference does not attach its observations to the previous completed answer.
 
-These are server-reported installed-manifest observations, not authenticated proof of which weights were resident during inference. A change and reversal between observations can go undetected. `generation.request_identity.model_digest` remains null; stable inventory does not certify server defaults, embedding-cache provenance, deterministic output or claim support. **Generate a fresh result does not invalidate the tag-keyed embedding cache.** Cache isolation remains a separately evaluated change after the reviewed baseline. The CLI evaluation harness retains its existing independent run-level identity checks.
+These observations record installed manifests. A change and reversal between observations can go undetected. `generation.request_identity.model_digest` remains null. Retrieval uses its own digest observation to select an endpoint- and recipe-specific cache, including when **Generate a fresh result** bypasses the previous answer. If the digest starts out unavailable, that request uses fresh embeddings. If a previously readable digest changes or becomes unavailable during embedding, the request fails before publishing new vectors. The CLI evaluation harness also checks model identity at the run level.
 
 ## Optional native Windows cache-profile comparison
 
@@ -205,6 +207,28 @@ The summary reports reviewed/pending units, completed/pending cases and actual d
 For independent double review, create a second pending packet, have another person review at least 20% of cases, and pass `--second-review PATH` to `review-summary`. Both files retain all cases, with unreviewed ones pending. Distinct declared reviewer names are required. Differences in decisions, fact coverage, atomic decomposition or judgments are reported for adjudication; the tool never resolves them automatically. Review files are capped at 64 MiB.
 
 Corpus, run/config/source snapshots, claims and review fingerprints must agree. Reprocessing evidence or changing a run makes prior review labels stale. Fingerprints use canonical JSON and source bytes; they are integrity bindings, not cryptographic authentication of reviewers or an adversarially tamper-proof audit log.
+
+## AI grading and human calibration
+
+The AI grader sees the question, frozen claims and their cited excerpts, with generator names omitted from the prompt. It checks factual units individually, reports question relevance and expected-fact coverage, and checks the relationship label on comparison rows. The grader selects excerpt IDs and the harness binds them to exact quotes and offsets. A verdict that cites a passage outside its original claim fails validation. Answerability and recorded abstention come from the frozen case labels. Comparison exports support claim and relationship triage.
+
+For fully supported answer claims, the harness also checks whether original wording disappeared from both the graded units and their selected excerpts. Missing words are recorded as `unchecked_wording` and send the case to human review with `check_claim_wording`. A paraphrase can produce this signal. The calibration continues to measure the judge's original support verdicts.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate_research.py ai-review --run output/evaluations/my-qwen-answers --judge qwen3.5:9b --output output/evaluations/my-ai-review
+.\.venv\Scripts\python.exe scripts/evaluate_research.py ai-review --comparison output/my-comparison.json --judge qwen3.5:9b --output output/evaluations/my-comparison-ai-review
+```
+
+Choose judge weights distinct from the generator. The report captures observed judge model digests, runtime, rubric and schema fingerprints. A changed or unavailable final model observation invalidates the report. Use `--case` to select a smaller frozen answer sample and `--audit-passes` to choose how many random controls join the flagged review queue. The destination contains an incrementally written journal, a complete AI report and a readable summary. Case-level judge errors stay visible. The endpoint defaults to local Ollama. A custom `--base-url` receives the selected excerpts.
+
+Prepare a blind sample from the same frozen run. Case selection limits the visible packet while its label template accounts for every case. Reviewers can grade the selected cases with the human rubric above and leave others pending. Include challenging cases and cases selected independently of the judge's verdict.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate_research.py prepare-review --run output/evaluations/my-qwen-answers --case alder-1 --case harbor-1 --output output/evaluations/my-human-review.json
+.\.venv\Scripts\python.exe scripts/evaluate_research.py calibrate-ai-review --run output/evaluations/my-qwen-answers --ai-report output/evaluations/my-ai-review/ai-review.json --human-review output/evaluations/my-human-review.completed.json --output output/evaluations/my-ai-calibration.json
+```
+
+Calibration compares each original answer claim after checking that its human atomic review is complete. It reports false passes, false flags, overlapping case and claim counts, raw agreement and Cohen's kappa when defined. The false-pass fraction uses claims the AI judge marked fully supported as its denominator. A small or intentionally challenging sample can expose judge errors. Broader sampling and independent grading are required for release-level quality estimates. Human calibration currently covers frozen answers. Comparison judgments remain AI-only triage.
 
 ## Compare a candidate with baseline
 

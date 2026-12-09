@@ -18,6 +18,7 @@ from jsonschema import validate
 
 from app import storage
 from app.intelligence import IntelligenceError, OllamaClient, answer_question, semantic_search
+from app.retrieval import RETRIEVAL_MODES, query_words
 from scripts.research_eval.contracts import EvaluationError, digest, encoded, load_corpus, read_json, validate_corpus, write_json
 from scripts.research_eval.metrics import passage_locations, summarize
 
@@ -36,11 +37,10 @@ class FixtureClient:
     no gold labels, expected facts or answerability fields.
     """
     metadata = dict(provider='fixture', model_digest=None, runtime='scripted diagnostic; no LLM')
-    stop = set('a an the and or of in on to for is are was were be by it its as at from what which how who when did does do with this that their has have much many'.split())
+    words = staticmethod(query_words)
 
-    @classmethod
-    def words(cls, text):
-        return [word for word in re.findall(r'[^\W_]+', text.lower()) if word not in cls.stop]
+    def embedding_cache_identity(self, model):
+        return 'fixture', digest(b'fixture-hashed-word-count-v1')
 
     def embed(self, model, texts, **kwargs):
         result = []
@@ -56,6 +56,11 @@ class FixtureClient:
         return result
 
     def generate(self, model, prompt, schema):
+        if 'source' in schema['properties']:
+            return {'source': 'all', 'reason': 'Scripted retrieval fixture.'}
+        if 'accepted_claims' in schema['properties']:
+            return {'scope_check': 'Scripted retrieval fixture.',
+                    'accepted_claims': schema['properties']['accepted_claims']['items']['enum']}
         question_text, source_text = prompt.split('\nQuestion (data):\n', 1)[1].split('\nSource passages:\n', 1)
         question, passages = json.loads(question_text), json.loads(source_text)
         words = set(self.words(question))
@@ -117,6 +122,10 @@ class ObservedClient:
     def last_generation(self):
         return self.generation_metadata
 
+    def embedding_cache_identity(self, model):
+        identify = getattr(self.delegate, 'embedding_cache_identity', None)
+        return identify(model) if callable(identify) else None
+
     def embed(self, *args, **kwargs):
         started = perf_counter()
         try:
@@ -132,14 +141,15 @@ class ObservedClient:
         try:
             return self.delegate.generate(*args, **kwargs)
         finally:
-            self.generation_seconds = perf_counter() - started
+            self.generation_seconds = (self.generation_seconds or 0.0) + perf_counter() - started
             metadata = getattr(self.delegate, 'last_generation', {})
             if isinstance(metadata, dict):
                 self.generation_metadata = json.loads(json.dumps(metadata))
 
 
 def source_snapshot(destination):
-    paths = [ROOT / 'app' / name for name in ('intelligence.py', 'storage.py', 'facets.py', 'text_preview.py')]
+    paths = [ROOT / 'app' / name for name in ('intelligence.py', 'retrieval.py', 'model_health.py',
+                                             'storage.py', 'facets.py', 'text_preview.py')]
     paths += [ROOT / 'scripts/evaluate_research.py', *sorted(Path(__file__).parent.glob('*.py'))]
     result = {}
     for source in paths:
@@ -191,13 +201,14 @@ def markdown_report(report):
 
 def run(corpus_path, output, *, engine='fixture', mode='retrieval', model='qwen3:8b',
         embedding_model='qwen3-embedding:0.6b', base_url='http://127.0.0.1:11434',
-        timeout=120, repeats=1, cache='cold', case_ids=None, client=None):
+        timeout=120, repeats=1, cache='cold', case_ids=None, client=None, ranking='semantic'):
     corpus = load_corpus(corpus_path)
     frozen_manifest = Path(corpus_path).parent / 'freeze.json'
     if frozen_manifest.exists() and read_json(frozen_manifest).get('corpus_sha256') != digest(encoded(corpus)):
         raise EvaluationError('Frozen corpus changed after its manifest was created.')
-    if engine not in ('fixture', 'ollama') or mode not in ('retrieval', 'answers') or cache not in ('cold', 'shared'):
-        raise EvaluationError('Invalid engine, mode or cache regime.')
+    if (engine not in ('fixture', 'ollama') or mode not in ('retrieval', 'answers')
+            or cache not in ('cold', 'shared') or ranking not in RETRIEVAL_MODES):
+        raise EvaluationError('Invalid engine, mode, retrieval ranking or cache regime.')
     if type(repeats) is not int or not 1 <= repeats <= 5 or not 1 <= timeout <= 300:
         raise EvaluationError('Use 1–5 repeats and a timeout of 1–300 seconds.')
     parsed = urlsplit(base_url)
@@ -214,7 +225,7 @@ def run(corpus_path, output, *, engine='fixture', mode='retrieval', model='qwen3
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     write_json(output / 'corpus.json', corpus)
-    config = dict(harness_version=HARNESS_VERSION, engine=engine, mode=mode,
+    config = dict(harness_version=HARNESS_VERSION, engine=engine, mode=mode, ranking=ranking,
                   model=model if engine == 'ollama' else 'fixture-chat-v1',
                   embedding_model=embedding_model if engine == 'ollama' else 'fixture-embedding-v1',
                   endpoint=base_url if engine == 'ollama' else None, repeats=repeats, cache=cache,
@@ -261,12 +272,13 @@ def run(corpus_path, output, *, engine='fixture', mode='retrieval', model='qwen3
                         sources = [source_by_id[source_id] for source_id in case['source_ids']]
                         stats = {}
                         if mode == 'answers':
-                            answer = answer_question(case['question'], sources, config['model'], config['embedding_model'], observed)
+                            answer = answer_question(case['question'], sources, config['model'], config['embedding_model'], observed, ranking=ranking)
                             retrieved = answer.pop('passages')
                             stats = answer.pop('retrieval')
                             row['answer'] = answer
                         else:
-                            retrieved = semantic_search(case['question'], sources, config['embedding_model'], observed, limit=10, stats=stats)
+                            retrieved = semantic_search(case['question'], sources, config['embedding_model'], observed,
+                                                        limit=10, stats=stats, ranking=ranking)
                         row['timing'] = dict(pipeline_seconds=perf_counter()-started,
                             retrieval_seconds=stats.get('retrieval_seconds'), generation_seconds=observed.generation_seconds,
                             embedding_seconds=observed.embedding_seconds)

@@ -48,7 +48,7 @@ def research_navigation():
 def render_saved_research():
     from app.ai_dashboard import _research_answer
 
-    st.caption('Original answers and quoted evidence, saved on this device. Source updates do not rewrite them. '
+    st.caption('Original answers, comparisons and quoted evidence, saved on this device. Source updates do not rewrite them. '
                'Deleting a source article also deletes research saved from it.')
     query = st.text_input('Find saved research', max_chars=256, placeholder='Search your saved questions', key='research_history_search')
     if query != st.session_state.get('research_history_previous_query', ''):
@@ -58,7 +58,7 @@ def render_saved_research():
     st.session_state['research_history_page'] = page['page']
     if not page['items']:
         empty_state('No saved research here yet' if not query else 'No matching saved questions',
-                    'Use Save research below a completed answer or passage search to keep its evidence.')
+                    'Use Save research below a completed answer, comparison or passage search to keep its evidence.')
         return
     previous, position, following = st.columns([1, 3, 1], vertical_alignment='center')
     with previous:

@@ -6,11 +6,23 @@ Changes under **Unreleased** have not been included in a tagged release. Verific
 
 ### Fixed
 
+- Source comparison checks whether the excerpts address the question before showing findings. It prioritizes requested outcomes and checks numeric and calendar details against each cited excerpt. A mismatched generated statement is replaced by the exact source wording when it fits in the table. Related row labels are downgraded to unclear where needed.
+
 - Research answers make an explicit insufficient-evidence decision when the retrieved passages lack the requested fact. The dashboard renders that decision as an abstention and leaves the retrieved passages available to inspect. In a paired local Qwen run, abstentions on the 20 unanswerable development questions rose from 15 to 20. Both runs returned claims for all 40 answerable questions and retrieved the same ranked passages for all 60 cases. Independent claim grading and held-out testing are pending.
 
 - Topic-map selections open the matching theme panel after the finer-subtopic panel-identity change. Expanders now track their open state, and actual map events update that state without reopening manually closed panels during source/window browsing. The original live topic acceptance assertion is retained, with regression coverage for map changes and manual state preservation.
 
 ### Added
+
+- The research evaluator can batch-grade frozen answers and exported comparisons with a distinct local Ollama model. It binds verdicts to in-scope excerpts, records grader identity and failures, and creates a review queue with random controls. A separate offline command calibrates answer judgments against human labels from the same run.
+
+- The comparison list can keep up to five individually selected sources across search changes and pages. Review and remove those sources from the Compare sources tab.
+
+- Research can compare two to five explicitly selected articles in an experimental source-by-finding table. Each populated cell cites an exact excerpt from its own saved article. Comparisons can be saved, reopened offline, restored from a library backup and exported as Markdown or JSON.
+
+- Research offers experimental hybrid retrieval for questions and passage searches. It combines scoped SQLite FTS5 keyword ranking and cosine ranking through reciprocal rank fusion. The evaluator accepts `--ranking hybrid` for paired runs at the existing passage budgets. In the 60-case development comparison, six-passage evidence coverage rose from 39/40 to 40/40 and both modes abstained on all 20 unanswerable questions. Independent claim grading and held-out real-source testing remain open.
+
+- Research embedding cache entries are keyed by the endpoint, observed model digest and embedding recipe. When the manifest digest is unavailable, retrieval computes vectors for that request. New vectors are saved after a second matching digest observation. Existing saved answers remain readable.
 
 - `prepare-batch-review --resume-review` validates and seeds an existing partial human review into a new offline packet, preserving decisions, pending edits/notes and grouping status. The quick page starts at the first pending page and isolates autosave from older resume snapshots. AI-1 preparation inventoried existing corpora/runs and generated a resumed private packet; real-source quality review remains pending. Targeted development/batch-review checks passed **41 tests with browser checks enabled**; no full-suite, new live-model or hosted-CI result is claimed.
 

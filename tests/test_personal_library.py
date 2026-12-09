@@ -77,6 +77,25 @@ def test_highlight_rendering_preserves_markdown_and_escapes_untrusted_markup():
     assert '&lt;script&gt;' in html
 
 
+def test_reader_highlight_maps_copied_emphasis_to_the_correct_saved_occurrence():
+    quote = 'The projected household reach was 18%.'
+    formatted = 'The projected **household reach** was 18%.'
+    text = f'{formatted}\n\n{quote}'
+    item = article(text=text)
+    storage.upsert(item)
+    actions.add_highlight(item['id'], quote, from_reader=True)
+    highlights = actions.annotation_state(item['id'])['highlights']
+    [first] = highlights
+    assert (first['start_offset'], first['end_offset'], first['quote'], first['current']) == (0, len(formatted), formatted, True)
+    html = _reading_html(text, highlights)
+    assert '<strong><mark class="saved-highlight">household reach</mark></strong>' in html
+    assert f'<p>{quote}</p>' in html
+
+    actions.add_highlight(item['id'], quote, occurrence=1, from_reader=True)
+    _, second = actions.annotation_state(item['id'])['highlights']
+    assert (second['start_offset'], second['quote'], second['current']) == (len(formatted) + 2, quote, True)
+
+
 def test_missing_passages_and_concurrent_source_edits_are_not_silently_reanchored():
     item = saved()
     with pytest.raises(ValueError, match='exactly'):

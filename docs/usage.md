@@ -252,12 +252,14 @@ Open **Research**, choose a **Research collection** or search a topic, then choo
 From a reading room with no saved analysis, choose **Analyze in Research** to open that exact article. **Generate analysis** processes only that source and needs a chat model, not an embedding model. No analysis starts just by navigating. Your existing Library and Research filters are preserved; return to Library or the research source list when finished. Offline and deleted-source states explain the next action.
 
 For **Ask a question**, explicitly select articles under **Articles to use** and enter a question. You do not need to summarize them first. Choose an installed embedding model under **Research settings** if one is not connected.
-The **Search passages** mode finds related text by meaning. **Answer with citations** generates an
+The **Search passages** mode finds related text. Enable **Hybrid retrieval (experimental)** to combine keyword and semantic rankings within your selected sources. **Answer with citations** generates an
 answer from those retrieved passages and displays the original text for checking. You can
 inspect the selected titles under **Review selected articles**. An empty selector means no question sources; submission is disabled. **Include every match** explicitly uses all filtered articles, across pages, when there are at most 100. It disables individual selection while enabled. Changing filters or source pages clears the selection and include-all choice. The exact scope count is shown before submission; filter membership alone is not a guarantee that stories are related. This is **not whole-library semantic search** for
 collections above 100 articles: a persistent passage/vector index and background indexing remain planned.
-If the model finds insufficient evidence, the app
-shows that it cannot answer from the retrieved articles.
+Artint checks proposed answers against their cited passages before displaying them. The check compares
+the requested measure, audience, location, period, and status with what the citation actually reports.
+If the cited evidence cannot answer the question, Artint shows the insufficient-evidence result and
+keeps the retrieved passages available to inspect.
 
 Answer cards include expandable cited passages, with original-source links and saved text. Retrieval details show passages searched, embeddings reused/created and the original elapsed time. Submitting the same question, mode, source revision, models, endpoint and context-policy version reuses the last result in this session; select **Generate a fresh result** to run again. Reuse applies to the current browser session; **Save research** creates a separate durable snapshot. Cache reads are batched and the embedding model remains loaded between input batches, then unloads after the final batch before answering. Model choice, output budget and retrieval ranking are unchanged. Hardware/model latency and independently reviewed answer quality remain separate measurements.
 
@@ -273,7 +275,11 @@ New workspace questions and passage searches also take [model inventory observat
 
 Choose **Save research** below a completed cited answer, abstention or passage search. The button stores the exact question, answer, retrieved passages, original completion time, source selection/revisions and available model/context/retrieval metadata. Saving the same snapshot twice keeps one record. Saving does not call the model, and saved evidence is never added to later retrieval automatically.
 
-Open **Research → Saved research** to search saved questions and reopen them offline, including after restarting the app or restoring a backup. Lists show 20 questions per page. Original passages remain unchanged when source articles are updated; a changed-source notice identifies comparable revisions. Restored/remapped identifiers or absent fingerprints remain explicitly unverified. Available model tags/settings are retained; exact model weight digests and prompt identities are not newly inferred for older results.
+To compare coverage, individually select two to five reports and open **Compare sources**. Enter a shared question and choose **Compare selected articles**. The table uses up to three retrieved passages per source and includes exact quotes you can inspect below each finding. A blank cell means the comparison found no cited excerpt for that article. Check publication dates and capture warnings when comparing reports. The feature is experimental.
+
+Use **Keep selected for comparison** if your sources are on different pages or appear under different searches. The comparison uses the kept list while it has entries. Remove individual articles or clear the list to change the comparison scope. A comparison cell may show the exact excerpt when the generated wording adds or changes a number, unit, or calendar detail.
+
+Choose **Save research** to reopen the comparison offline, or download the Markdown brief and full JSON result. Open **Research → Saved research** to find saved results after restarting the app or restoring a backup. Original passages are retained with the result. Revised or remapped source copies have their own revision notices.
 
 **Clear research result** clears the current browser result. **Remove saved research** deletes a persisted result and its quoted evidence after confirmation. Deleting an article also removes every saved research result linked to that article's original selection, and the reading room shows the affected count. Earlier downloaded exports/backups keep their copies. Article IDs remapped by restore are linked to the new local record without rewriting original passage/citation IDs.
 

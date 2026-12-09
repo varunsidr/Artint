@@ -223,7 +223,7 @@ def test_library_and_research_remain_usable_when_ollama_is_offline(dashboard):
     assert not app.warning
     app.button(key='nav_research').click().run()
     assert not app.exception
-    assert [tab.label for tab in app.tabs] == ['Article summaries', 'Ask a question']
+    assert [tab.label for tab in app.tabs] == ['Article summaries', 'Ask a question', 'Compare sources']
     assert any('Ollama is offline' in warning.value for warning in app.warning)
     assert app.download_button[0].label == 'Export analysis'
 
@@ -426,7 +426,8 @@ def test_identical_research_reuses_last_answer_but_fresh_mode_and_changes_do_not
                          passages=[dict(id='offline:P1', article_id='offline', title='Offline research',
                                         text='Saved evidence.', url='https://example.org/research')])
     with patch('app.ai_dashboard._model_status', return_value=(['qwen3:8b', 'qwen3-embedding:0.6b'], None)), \
-            patch('app.ai_dashboard.answer_question', return_value=client_answer.copy()) as answer:
+            patch('app.ai_dashboard.answer_question',
+                  side_effect=lambda question, *args, **kwargs: dict(client_answer, question=question)) as answer:
         app = dashboard
         app.button(key='nav_research').click().run()
         app.multiselect(key='research_selected_ids').set_value(['offline']).run()
@@ -449,6 +450,12 @@ def test_identical_research_reuses_last_answer_but_fresh_mode_and_changes_do_not
         storage.upsert(dict(original, text=original['text'] + ' Changed source evidence.'))
         app.button(key=submit).click().run()
         assert not app.exception and answer.call_count == 4
+        next(box for box in app.checkbox if box.label == 'Hybrid retrieval (experimental)').check()
+        app.button(key=submit).click().run()
+        assert not app.exception and answer.call_count == 5
+        assert answer.call_args.kwargs['ranking'] == 'hybrid'
+        app.button(key=submit).click().run()
+        assert not app.exception and answer.call_count == 5
     _model_status.clear()
 
 
@@ -457,6 +464,67 @@ def _completed_research_fixture():
         claims=[dict(text='Saved source evidence.', sources=['offline:P1'])],
         passages=[dict(id='offline:P1', article_id='offline', title='Offline research',
                        text='Saved source evidence.', url='https://example.org/research')])
+
+
+def test_compare_sources_from_selection_saves_and_reopens_without_inference(dashboard):
+    from app import research_sessions
+
+    source = storage.get_article('offline')
+    storage.upsert(dict(source, id='other', url='https://example.org/other', title='Second report',
+                        text='Researchers saved the original records.', word_count=6))
+    def compare_response(model, prompt, schema):
+        columns = schema['properties']['rows']['items']['properties']['cells']['properties']
+        cells = {column: dict(excerpt_id=spec['properties']['excerpt_id']['enum'][0], statement='The source reported saved material.')
+                 for column, spec in columns.items()}
+        return {'decision': 'compare', 'rows': [dict(topic='Saved material', relationship='unclear', cells=cells)]}
+    with patch('app.ai_dashboard._model_status', return_value=(['qwen3:8b', 'qwen3-embedding:0.6b'], None)), \
+            patch('app.intelligence.OllamaClient.embed', return_value=[[1., 0.]] * 3), \
+            patch('app.intelligence.OllamaClient.generate', side_effect=compare_response) as generate:
+        app = dashboard
+        app.button(key='nav_research').click().run()
+        comparison_button = 'FormSubmitter:source_comparison-Compare selected articles'
+        assert app.button(key=comparison_button).disabled
+        app.multiselect(key='research_selected_ids').set_value(['offline', 'other']).run()
+        next(widget for widget in app.text_area if widget.label == 'Comparison question').set_value('What was saved?')
+        app.button(key=comparison_button).click().run()
+        assert not app.exception and generate.call_count == 1
+        assert any('source-comparison-table' in element.value for element in app.get('html'))
+        assert any('Inspect evidence for Saved material' == box.label for box in app.expander)
+        assert any(item.label == 'Download research brief' for item in app.get('download_button'))
+        result = app.session_state['ai_research']['result']
+        app.button(key='research_save_result').click().run()
+        assert research_sessions.sessions_page()['total'] == 1
+        app.button(key='research_view_saved').click().run()
+        assert not app.exception and generate.call_count == 1
+        assert any('source-comparison-table' in element.value for element in app.get('html'))
+        [saved] = research_sessions.sessions_page()['items']
+        assert research_sessions.load_session(saved['id'])['result'] == result
+
+
+def test_kept_comparison_sources_survive_search_and_can_be_removed(dashboard):
+    source = storage.get_article('offline')
+    storage.upsert(dict(source, id='other', url='https://example.org/other', title='Budget report',
+                        text='The report describes the budget.', word_count=6))
+    with patch('app.ai_dashboard._model_status', return_value=(['qwen3:8b', 'qwen3-embedding:0.6b'], None)), \
+            patch('app.intelligence.OllamaClient.embed', return_value=[[1., 0.]] * 3), \
+            patch('app.intelligence.OllamaClient.generate', return_value={'decision': 'insufficient_evidence', 'rows': []}) as generate:
+        app = dashboard
+        app.button(key='nav_research').click().run()
+        app.multiselect(key='research_selected_ids').set_value(['offline']).run()
+        app.button(key='research_keep_comparison').click().run()
+        app.text_input(key='research_search').set_value('budget').run()
+        assert app.multiselect(key='research_selected_ids').value == []
+        app.multiselect(key='research_selected_ids').set_value(['other']).run()
+        app.button(key='research_keep_comparison').click().run()
+        app.text_input(key='research_search').set_value('unmatchable-word').run()
+        submit = 'FormSubmitter:source_comparison-Compare selected articles'
+        assert not app.button(key=submit).disabled
+        next(widget for widget in app.text_area if widget.label == 'Comparison question').set_value('What was reported?')
+        app.button(key=submit).click().run()
+        assert not app.exception and generate.call_count == 1
+        assert app.session_state['ai_research']['result']['source_scope']['searched_article_ids'] == ['offline', 'other']
+        app.button(key='research_remove_comparison_offline').click().run()
+        assert app.session_state['research_comparison_ids'] == ['other'] and app.button(key=submit).disabled
 
 
 def test_failed_new_research_preserves_completed_answer_and_can_be_cleared(dashboard):
@@ -621,7 +689,7 @@ def test_research_requires_explicit_sources_and_only_sends_the_selected_article(
         assert not app.exception and app.button(key=submit).disabled
         assert app.multiselect(key='research_selected_ids').value == []
         assert app.expander[-1].label == 'Research settings'
-        assert [tab.label for tab in app.tabs] == ['Article summaries', 'Ask a question']
+        assert [tab.label for tab in app.tabs] == ['Article summaries', 'Ask a question', 'Compare sources']
         generate.assert_not_called()
         app.multiselect(key='research_selected_ids').set_value(['sap']).run()
         assert not app.button(key=submit).disabled
@@ -653,6 +721,22 @@ def test_research_source_context_change_revokes_include_all_and_selected_sources
     app.text_input(key='research_search').set_value('glass').run()
     assert not app.exception and app.multiselect(key='research_selected_ids').value == []
     assert any('search 0 articles' in item.value for item in app.caption)
+
+
+@pytest.mark.parametrize('include_all', [False, True])
+def test_research_sources_survive_opening_saved_research(dashboard, include_all):
+    app = dashboard
+    app.button(key='nav_research').click().run()
+    app.multiselect(key='research_selected_ids').set_value(['offline']).run()
+    if include_all:
+        app.checkbox(key='research_all_matches').check().run()
+    app.button(key='research_view_saved').click().run()
+    assert not any(widget.key == 'research_selected_ids' for widget in app.multiselect)
+    app.button(key='research_view_new').click().run()
+    assert not app.exception
+    assert app.multiselect(key='research_selected_ids').value == ['offline']
+    assert app.checkbox(key='research_all_matches').value is include_all
+    assert any('search 1 article' in item.value for item in app.caption)
 
 
 def test_article_summary_needs_only_chat_and_batch_uses_only_selected_sources(dashboard):

@@ -33,7 +33,7 @@ def _highlight(article):
         actions.add_highlight(ident, st.session_state['reader_quote_' + ident],
                               note=st.session_state['reader_quote_note_' + ident],
                               occurrence=(st.session_state['reader_occurrence_' + ident] or 1) - 1,
-                              expected_text_hash=actions.text_hash(article['text']))
+                              expected_text_hash=actions.text_hash(article['text']), from_reader=True)
         st.session_state['reader_quote_' + ident] = ''
         st.session_state['reader_quote_note_' + ident] = ''
         st.session_state['reader_occurrence_' + ident] = 1
@@ -72,7 +72,7 @@ def render_annotations(article, state):
     with st.expander('Add a highlight', icon=':material/format_quote:'):
         with st.form('reader_highlight_' + ident):
             st.text_area('Passage to highlight', value=_default('reader_quote_' + ident, ''), max_chars=5000, height=110,
-                         help='Paste an exact passage from the saved article. A shorter phrase works best across formatted text.', key='reader_quote_' + ident)
+                         help='Copy a passage from the Article tab and paste it here.', key='reader_quote_' + ident)
             st.text_area('Highlight note (optional)', value=_default('reader_quote_note_' + ident, ''), max_chars=5000, height=80, key='reader_quote_note_' + ident)
             st.number_input('Occurrence', min_value=1, max_value=200, value=_default('reader_occurrence_' + ident, 1),
                             help='Use 2 for the second matching passage if the same words appear more than once.', key='reader_occurrence_' + ident)

@@ -100,8 +100,10 @@ def test_passage_search_and_abstention_keep_their_meaning(result):
     search = copy.deepcopy(result)
     del search['supported']
     search['model'] = 'qwen3-embedding:0.6b'
+    search['retrieval'].update(ranking='hybrid', cache_policy='model-digest')
     ident = sessions.save_result(search)
     assert sessions.load_session(abstention)['result']['supported'] is False
+    assert sessions.load_session(ident)['result']['retrieval'] == search['retrieval']
     assert 'supported' not in sessions.load_session(ident)['result']
 
 

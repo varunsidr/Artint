@@ -91,6 +91,7 @@ def test_passage_splitting_preserves_words_and_stable_ids(article):
 def test_semantic_search_ranks_by_meaning_and_reuses_embeddings(article):
     other = dict(article, id='birds', title='Migration', text='Wild geese fly south in winter.')
     client = Mock()
+    client.embedding_cache_identity.return_value = ('http://first', 'a' * 64)
     # Query wording differs from the article wording; similarity comes from vectors.
     client.embed.return_value = [[1.0, 0.0], [0.0, 1.0], [0.95, 0.05]]
     first = semantic_search('How were antique vessels reproduced?', [article, other], 'embedding', client)
@@ -102,6 +103,7 @@ def test_semantic_search_ranks_by_meaning_and_reuses_embeddings(article):
 
 def test_changed_article_text_gets_new_embeddings(article):
     client = Mock()
+    client.embedding_cache_identity.return_value = ('http://first', 'a' * 64)
     client.embed.return_value = [[1.0, 0.0], [1.0, 0.0]]
     semantic_search('glass', [article], 'embedding', client)
     modified = dict(article, text='A revised article about Roman craftsmanship.')
@@ -120,6 +122,7 @@ def test_unanswerable_question_has_no_generated_claims(article, claims):
     assert result['supported'] is False
     assert result['claims'] == []
     assert result['passages']
+    client.generate.assert_called_once()
 
 
 def test_inconsistent_answer_is_rejected(article):
@@ -128,6 +131,66 @@ def test_inconsistent_answer_is_rejected(article):
     client.generate.return_value = {'decision': 'answered', 'claims': []}
     with pytest.raises(IntelligenceError, match='inconsistent answer'):
         answer_question('What changed?', [article], 'chat', 'embedding', client)
+
+
+@pytest.mark.parametrize('source, expected', [('S1', {'science:P1'}), ('all', {'science:P1', 'other:P1'}),
+                                             ('unavailable', set())])
+def test_answer_generation_obeys_resolved_document_scope(article, source, expected):
+    client = Mock()
+    other = dict(article, id='other', title='Another report', url='https://news.example.org/report',
+                 text='A separate article about glass production.')
+    client.embed.return_value = [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
+    client.generate.side_effect = [{'source': source, 'reason': 'Scope fixture.'},
+                                   {'decision': 'insufficient_evidence', 'claims': []}]
+    answer = answer_question('What does the interview say about glass?', [article, other], 'chat', 'embedding', client)
+    assert answer['supported'] is False
+    if expected:
+        _, prompt, schema = client.generate.call_args.args
+        assert set(schema['properties']['claims']['items']['properties']['sources']['items']['enum']) == expected
+        assert {item['id'] for item in json.loads(prompt.split('\nSource passages:\n')[1])} == expected
+        assert {passage['id'] for passage in answer['passages']} == expected
+    else:
+        client.generate.assert_called_once()
+
+
+@pytest.mark.parametrize('accepted', [[], [1]])
+def test_answer_returns_only_verified_claims_and_uses_their_citations(article, accepted):
+    client = Mock()
+    primary = dict(article, text='People spent an average of 39 minutes watching at home.')
+    other = dict(article, id='other', title='Unrelated report', text='People spent 12 minutes watching outside the home.')
+    client.embed.return_value = [[1., 0.], [0., 1.], [1., 0.]]
+    claim = dict(text='People spent 39 minutes watching at home.', sources=['science:P1'])
+    unrelated = dict(text='People spent that time watching on Sundays.', sources=['science:P1'])
+    client.generate.side_effect = [dict(decision='answered', claims=[claim, unrelated]),
+                                   dict(scope_check='Checked the viewing location.', accepted_claims=accepted)]
+    location = 'at home' if accepted else 'outside the home'
+    result = answer_question(f'How much time did people spend watching {location}?', [primary, other], 'chat', 'embed', client)
+    assert result['supported'] is bool(accepted)
+    assert result['claims'] == ([claim] if accepted else [])
+    _, prompt, schema = client.generate.call_args.args
+    assert schema['properties']['accepted_claims']['items']['enum'] == [1, 2]
+    assert [passage['id'] for passage in json.loads(prompt.split('\nCited passages (data):\n')[1])] == ['science:P1']
+    assert len(result['passages']) == 2
+
+
+@pytest.mark.parametrize('question, saved_text, supported', [
+    ('What was the actual ad spend in 2025?', 'The report projected 2025 ad spend of $40 million.', False),
+    ('What was the projected ad spend in 2025?', 'The report projected 2025 ad spend of $40 million.', True),
+    ('What was the actual ad spend in 2025?', 'Ad spend reached $40 million in 2025.', True),
+    ('What was the actual ad spend in 2025?',
+     'Ad spend reached $40 million in 2025. The outlook projects $48 million in 2026.', True),
+])
+def test_forecast_only_citations_cannot_clear_an_actual_result_question(article, question, saved_text, supported):
+    client = Mock()
+    article = dict(article, text=saved_text)
+    client.embed.return_value = [[1., 0.], [1., 0.]]
+    text = 'Ad spend was projected to be $40 million.' if 'projected' in question else 'Ad spend was $40 million.'
+    claim = dict(text=text, sources=['science:P1'])
+    client.generate.side_effect = [dict(decision='answered', claims=[claim]),
+                                   dict(scope_check='The amount is stated.', accepted_claims=[1])]
+    result = answer_question(question, [article], 'chat', 'embed', client)
+    assert result['supported'] is supported
+    assert result['claims'] == ([claim] if supported else [])
 
 
 @pytest.mark.parametrize('vectors', [[], [[]], [[float('nan')]], [[0.0]], [[True]], [[1.0], [1.0]]])
@@ -164,6 +227,7 @@ def test_multiple_embedding_batches_stay_warm_then_release_and_preserve_ranking(
     inputs = [item['title'] + '\n' + article_passages(item)[0]['text'] for item in articles] + [query]
     vectors = {text: [1.0, float(index + 1)] for index, text in enumerate(inputs)}
     client = Mock()
+    client.embedding_cache_identity.return_value = ('http://first', 'a' * 64)
     client.embed.side_effect = lambda model, texts, **kwargs: [vectors[text] for text in texts]
     stats = {}
     result = semantic_search('evidence', articles, 'embedding', client, stats=stats)
@@ -203,19 +267,68 @@ def test_embedding_cache_reads_are_bounded_and_keep_model_isolation(monkeypatch)
     assert storage.cached_embeddings('primary', []) == {} and not statements
 
 
-def test_intermediate_embedding_failure_does_not_cache_missing_vectors(article):
+def test_intermediate_embedding_failure_does_not_publish_unverified_batches(article):
     articles = [dict(article, id=str(index), text=f'Unique source {index}.') for index in range(32)]
     client = Mock()
+    client.embedding_cache_identity.return_value = ('http://first', 'a' * 64)
     client.embed.side_effect = [ [[1.0, 1.0]] * 16, IntelligenceError('interrupted') ]
     with pytest.raises(IntelligenceError, match='interrupted'):
         semantic_search('evidence', articles, 'embedding', client)
-    # Resume completes only missing batches and retains the same ranking inputs.
     client.embed.reset_mock(side_effect=True)
     client.embed.side_effect = lambda model, texts, **kwargs: [[1.0, 1.0]] * len(texts)
     stats = {}
     semantic_search('evidence', articles, 'embedding', client, stats=stats)
-    assert stats['embeddings_reused'] == 16 and stats['embeddings_created'] == 17
+    assert stats['embeddings_reused'] == 0 and stats['embeddings_created'] == 33
     assert client.embed.call_args_list[-1].kwargs['keep_alive'] == 0
+
+
+def test_embedding_cache_isolated_by_endpoint_and_digest_and_bypassed_without_metadata(article):
+    client = Mock()
+    client.embed.return_value = [[1.0, 1.0], [1.0, 1.0]]
+    text = article['title'] + '\n' + article_passages(article)[0]['text']
+    storage.save_embeddings('embed', {text: [1.0]})  # A legacy, incompatible model-tag entry.
+    for endpoint, digest in [('http://first', 'a' * 64), ('http://second', 'a' * 64),
+                             ('http://second', 'b' * 64)]:
+        client.embedding_cache_identity.return_value = endpoint, digest
+        cold, warm = {}, {}
+        semantic_search('evidence', [article], 'embed', client, stats=cold)
+        semantic_search('evidence', [article], 'embed', client, stats=warm)
+        assert cold['embeddings_created'] == 2 and warm['embeddings_reused'] == 2
+    client.embedding_cache_identity.return_value = None
+    uncached = {}
+    semantic_search('evidence', [article], 'embed', client, stats=uncached)
+    assert uncached['cache_policy'] == 'uncached' and uncached['embeddings_created'] == 2
+    assert client.embed.call_count == 4
+    assert storage.cached_embeddings('embed', [text]) == {text: [1.0]}
+
+
+def test_changed_embedding_identity_rejects_mixed_result_without_caching(article):
+    client = Mock()
+    before, after = ('http://first', 'a' * 64), ('http://first', 'b' * 64)
+    client.embedding_cache_identity.side_effect = [before, after]
+    client.embed.return_value = [[1.0, 1.0], [1.0, 1.0]]
+    with pytest.raises(IntelligenceError, match='embedding model changed'):
+        semantic_search('evidence', [article], 'embed', client)
+    client.embedding_cache_identity.side_effect = None
+    client.embedding_cache_identity.return_value = before
+    stats = {}
+    semantic_search('evidence', [article], 'embed', client, stats=stats)
+    assert stats['embeddings_created'] == 2
+
+
+def test_hybrid_promotes_keyword_evidence_within_selected_scope(article):
+    articles = [dict(article, id=str(index), text=f'Ordinary example {index}.') for index in range(7)]
+    articles.append(dict(article, id='answer', text='Sovereign defence organisations are eligible.'))
+    client = Mock()
+    client.embed.return_value = [[1.0, 0.0]] * 7 + [[0.0, 1.0], [1.0, 0.0]]
+    question = 'Which "sovereign defence" organisations are eligible?'
+    dense = semantic_search(question, articles, 'embed', client)
+    stats = {}
+    hybrid = semantic_search(question, articles, 'embed', client, ranking='hybrid', stats=stats)
+    assert 'answer' not in {passage['article_id'] for passage in dense}
+    assert hybrid[0]['article_id'] == 'answer' and len(hybrid) == 6
+    assert {p['article_id'] for p in hybrid} <= {a['id'] for a in articles}
+    assert stats['ranking'] == 'hybrid'
 
 
 def test_context_budget_boundary_and_schema_unicode_bytes():
@@ -341,13 +454,17 @@ def test_saved_analysis_and_research_trace_include_actual_context(article):
     assert saved['generation']['context_window'] == 8192
     assert saved['generation']['prompt_tokens'] == 240
     client.embed = Mock(return_value=[[1., 1.], [1., 1.]])
+    client.embedding_cache_identity = Mock(return_value=None)
     claim = {'text': 'Reported glass research.', 'sources': [article_passages(article)[0]['id']]}
     reply = response({'decision': 'answered', 'claims': [claim]})
     reply.json.return_value.update(prompt_eval_count=350, eval_count=35)
-    with patch('app.intelligence.requests.request', return_value=reply):
+    verification = response({'scope_check': 'The saved passage supports the proposed answer.', 'accepted_claims': [1]})
+    verification.json.return_value.update(prompt_eval_count=410, eval_count=26)
+    with patch('app.intelligence.requests.request', side_effect=[reply, verification]):
         answer = answer_question('What is reported?', [article], 'chat', 'embed', client)
     assert answer['generation']['prompt_tokens'] == 350
     assert answer['generation']['context_window'] == 8192
+    assert answer['generation']['verification']['prompt_tokens'] == 410
 
 
 def test_generation_fingerprints_actual_payload_without_extra_requests_or_prompt_copies():

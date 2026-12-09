@@ -21,11 +21,14 @@ REVIEW_SCHEMA = obj(dict(schema_version=dict(const=1), report_sha256=SHA, corpus
                                  support=dict(enum=sorted(SUPPORT)), citation=dict(enum=sorted(CITATION)))), 20, 1))), 5))), 5000)))
 
 
-def prepare_review(run_directory, output):
+def prepare_review(run_directory, output, *, case_ids=None):
     corpus, report, fingerprint = load_run(run_directory)
     if report['config']['mode'] != 'answers':
         raise EvaluationError('Human answer review requires an answer run.')
     cases = {case['id']: case for case in corpus['cases']}
+    selected = set(case_ids or ())
+    if not selected <= {row['case_id'] for row in report['cases'] if row['status'] != 'excluded'}:
+        raise EvaluationError('Blind packet selection must use eligible frozen case IDs.')
     judgments, packet = [], []
     for row in report['cases']:
         if row['status'] == 'excluded':
@@ -38,10 +41,11 @@ def prepare_review(run_directory, output):
         judgments.append(dict(case_id=row['case_id'], repeat=row['repeat'], decision='pending',
                               covered_facts=[], atomic_complete=False, claims=claims, notes=''))
         case = cases[row['case_id']]
-        packet.append(dict(case_id=row['case_id'], repeat=row['repeat'], question=case['question'],
-            answerability=case['answerability'], gold_label=case['label'], required_facts=case['required_facts'],
-            gold_evidence=case['evidence'], pipeline_status=row['status'], claims=answer.get('claims', []),
-            supported=answer.get('supported'), passages=row['passages']))
+        if not selected or row['case_id'] in selected:
+            packet.append(dict(case_id=row['case_id'], repeat=row['repeat'], question=case['question'],
+                answerability=case['answerability'], gold_label=case['label'], required_facts=case['required_facts'],
+                gold_evidence=case['evidence'], pipeline_status=row['status'], claims=answer.get('claims', []),
+                supported=answer.get('supported'), passages=row['passages']))
     template = dict(schema_version=1, report_sha256=fingerprint, corpus_sha256=report['corpus_sha256'],
                     review_kind='unreviewed', reviewer='', reviewed_at='', judgments=judgments)
     output = Path(output)

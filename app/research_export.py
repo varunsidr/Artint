@@ -5,6 +5,8 @@ import json
 import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from app.source_comparison import RELATIONSHIPS, comparison_columns, validate_comparison
+
 
 def _literal(value):
     text = html.escape(str(value), quote=False)
@@ -25,6 +27,43 @@ def _source_url(value):
     netloc = host + (':' + str(port) if port is not None else '')
     normalized = urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
     return quote(normalized, safe=":/?#[]@!$&'*+,;=%-._~")
+
+
+def _comparison_markdown(comparison, passages, by_id):
+    columns = comparison_columns(comparison, passages)
+    titles = []
+    for article_id, title in columns:
+        published = comparison['source_details'][article_id]['published']
+        titles.append(_literal(' '.join(title.split()) + (' · ' + published if published else '')))
+    lines = ['The retrieved excerpts did not support a comparison.', '']
+    if comparison['rows']:
+        lines = ['| Finding | Relationship | ' + ' | '.join(titles) + ' |',
+                 '| ' + ' | '.join(['---'] * (2 + len(titles))) + ' |']
+    cited = set()
+    for row in comparison['rows']:
+        values = {}
+        for cell in row['cells']:
+            passage_id = cell['passage_id']
+            index, passage, _ = by_id[passage_id]
+            statement = _literal(' '.join(cell['statement'].split()))
+            values[passage['article_id']] = f'{statement} [Passage {index:02}](#source-{index})'
+            cited.add(passage_id)
+        cells = [_literal(' '.join(row['topic'].split())), RELATIONSHIPS[row['relationship']]]
+        cells += [values.get(article_id, 'No cited excerpt') for article_id, _ in columns]
+        lines.append('| ' + ' | '.join(cells) + ' |')
+    if comparison['rows']:
+        lines += ['', 'Rows compare the retrieved excerpts. An empty cell means this result found no cited excerpt for that source.', '']
+    if any(cell.get('exact_excerpt_only') for row in comparison['rows'] for cell in row['cells']):
+        lines += ['Some cells use exact excerpts because a generated statement added or changed a numeric detail.', '']
+    if comparison['duplicate_groups']:
+        source_titles = dict(columns)
+        for group in comparison['duplicate_groups']:
+            titles = [_literal(' '.join(source_titles[article_id].split())) for article_id in group]
+            lines += ['Identical saved text in ' + ', '.join(titles) + '.', '']
+    for article_id, title in columns:
+        if comparison['source_details'][article_id]['capture_status'] == 'needs_review':
+            lines += ['Capture needs review for ' + _literal(title) + '.', '']
+    return lines, cited
 
 
 def research_exports(result):
@@ -57,8 +96,14 @@ def research_exports(result):
         raise ValueError('This research result has an inconsistent answer status.')
     if 'supported' not in result and claims:
         raise ValueError('This research result is missing its answer status.')
+    comparison = result.get('comparison')
+    if 'comparison' in result:
+        if 'supported' in result or claims:
+            raise ValueError('A source comparison has an inconsistent answer type.')
+        validate_comparison(comparison, passages)
     exported_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    lines = ['# Research brief' if 'supported' in result else '# Passage search', '',
+    title = '# Source comparison' if comparison else '# Research brief' if 'supported' in result else '# Passage search'
+    lines = [title, '',
              '## Question', '', _literal(result['question']), '',
              'Model: ' + _literal(result.get('model', 'Not recorded')), '']
     if isinstance(result.get('source_scope'), dict):
@@ -70,16 +115,22 @@ def research_exports(result):
             lines += ['Search model: ' + _literal(source_scope['embedding_model']), '']
     if isinstance(result.get('completed_at'), str):
         lines += ['Result completed: ' + _literal(result['completed_at']), '']
+    trace = result.get('retrieval')
+    if isinstance(trace, dict) and trace.get('ranking') == 'hybrid':
+        lines += ['Retrieval combined keyword and semantic rankings.', '']
     observation = result.get('model_observation')
     if isinstance(observation, dict) and observation.get('version') == 'ollama-model-observation-v1':
         if observation.get('state') == 'changed':
             lines += ['Run note: Installed model versions changed during this run. Inspect the evidence and generate '
-                      'a fresh result before comparing runs. Cached search vectors remain unverified.', '']
+                      'a fresh result before comparing runs.', '']
         elif observation.get('state') == 'unavailable':
             lines += ['Run note: Model-version observations were incomplete for this result. '
                       'The saved passages remain available for inspection.', '']
     lines += ['## Findings', '']
-    if result.get('supported') is False:
+    if comparison:
+        table, cited = _comparison_markdown(comparison, passages, by_id)
+        lines.extend(table)
+    elif result.get('supported') is False:
         lines += ['The retrieved saved passages did not provide enough evidence to answer this question.', '']
     elif claims:
         for number, claim in enumerate(claims, 1):

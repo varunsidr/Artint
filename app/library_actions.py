@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app import reports, storage
+from app.reading_text import displayed_passage_span
 
 MAX_NOTES = 20_000
 MAX_HIGHLIGHTS = 200
@@ -104,7 +105,7 @@ def save_organization(article_id, *, note, tags, collection_ids, new_collection=
         con.executemany('INSERT INTO collection_articles VALUES(?,?)', [(member, article_id) for member in members])
 
 
-def add_highlight(article_id, quote, *, note='', occurrence=0, expected_text_hash=None):
+def add_highlight(article_id, quote, *, note='', occurrence=0, expected_text_hash=None, from_reader=False):
     if not isinstance(quote, str) or not 3 <= len(quote) <= 5000 or not quote.strip():
         raise ValueError('Choose a passage of 3–5,000 characters from the saved article.')
     if not isinstance(note, str) or len(note) > 5000:
@@ -120,14 +121,22 @@ def add_highlight(article_id, quote, *, note='', occurrence=0, expected_text_has
         fingerprint = text_hash(content)
         if expected_text_hash and fingerprint != expected_text_hash:
             raise ValueError('The saved text changed. Reopen the article before highlighting.')
-        start, cursor = -1, 0
-        for _ in range(occurrence + 1):
-            start = content.find(quote, cursor)
-            if start < 0:
-                raise ValueError('The passage must match the saved text exactly. Try selecting a shorter phrase.')
-            cursor = start + 1
+        span = displayed_passage_span(content, quote, occurrence) if from_reader else None
+        if span is None:
+            cursor = 0
+            for _ in range(occurrence + 1):
+                start = content.find(quote, cursor)
+                if start < 0:
+                    raise ValueError('The passage must match the saved text exactly. Try selecting a shorter phrase.')
+                cursor = start + 1
+            end = start + len(quote)
+        else:
+            start, end = span
+            quote = content[start:end]
+            if len(quote) > 5000:
+                raise ValueError('Choose a shorter passage so the saved highlight fits within 5,000 characters.')
         existing = con.execute('SELECT id FROM article_highlights WHERE article_id=? AND text_hash=? AND start_offset=? AND end_offset=?',
-                               (article_id, fingerprint, start, start + len(quote))).fetchone()
+                               (article_id, fingerprint, start, end)).fetchone()
         if existing:
             con.execute('UPDATE article_highlights SET note=? WHERE id=?', (note, existing['id']))
             return existing['id']
@@ -135,7 +144,7 @@ def add_highlight(article_id, quote, *, note='', occurrence=0, expected_text_has
             raise ValueError('This article already has 200 highlights. Remove one before adding another.')
         highlight_id = uuid.uuid4().hex
         con.execute('INSERT INTO article_highlights VALUES(?,?,?,?,?,?,?,?)',
-                    (highlight_id, article_id, fingerprint, start, start + len(quote), quote, note, stamp()))
+                    (highlight_id, article_id, fingerprint, start, end, quote, note, stamp()))
         return highlight_id
 
 

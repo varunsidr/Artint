@@ -7,7 +7,7 @@ from time import perf_counter
 import streamlit as st
 
 from app.intelligence import (
-    ANALYSIS_VERSION, CONTEXT_POLICY_VERSION, IntelligenceError, OllamaClient, analyze_article, answer_question,
+    ANALYSIS_VERSION, ANSWER_POLICY_VERSION, CONTEXT_POLICY_VERSION, IntelligenceError, OllamaClient, analyze_article, answer_question,
     article_passages, semantic_search,
 )
 from app.storage import article_fingerprint, get_article, library_filter_options, library_overview, library_page, load_articles, load_insight
@@ -16,6 +16,7 @@ from app.observatory_data import collections
 from app.model_health import inspect_ollama, memory_share_label, observe_models, model_observation
 from app.research_export import research_exports
 from app.research_history_view import research_navigation, save_control
+from app.source_comparison import MAX_SOURCES, MIN_SOURCES, RELATIONSHIPS, compare_sources, comparison_columns
 from app.ui import display_date, empty_state, page_header, topic_chips, pagination, reset_page_if_changed, navigate, literal_markdown
 
 
@@ -160,8 +161,46 @@ def _compute_status(base_url, model, embedding_model):
                'KV-cache precision is not reported by this API.')
 
 
+def _render_source_comparison(comparison, passages):
+    columns = comparison_columns(comparison, passages)
+    titles = dict(columns)
+    for group in comparison['duplicate_groups']:
+        st.warning(literal_markdown('Identical saved text in ' + ', '.join(titles[source] for source in group) + '.'))
+    details = comparison['source_details']
+    for source, title in columns:
+        if details[source]['capture_status'] == 'needs_review':
+            st.warning(literal_markdown('Capture needs review for ' + title + '.'))
+    if not comparison['rows']:
+        st.info('The retrieved excerpts did not support a comparison.')
+        return
+    by_id = {passage['id']: passage for passage in passages}
+    headings = ['Finding', 'Relationship']
+    for source, title in columns:
+        date = details[source]['published']
+        headings.append(escape(title) + (f'<br><small>{escape(date)}</small>' if date else ''))
+    header = ''.join(f'<th scope="col">{label}</th>' for label in headings)
+    body = []
+    for row in comparison['rows']:
+        statements = {by_id[cell['passage_id']]['article_id']: cell['statement'] for cell in row['cells']}
+        cells = [RELATIONSHIPS[row['relationship']], *(statements.get(source, 'No cited excerpt') for source in titles)]
+        body.append(f'<tr><th scope="row">{escape(row["topic"])}</th>'
+                    + ''.join(f'<td>{escape(value)}</td>' for value in cells) + '</tr>')
+    st.html('<div class="source-comparison-table" role="region" aria-label="Source comparison" tabindex="0">'
+            '<table><thead><tr>' + header + '</tr></thead><tbody>' + ''.join(body) + '</tbody></table></div>')
+    st.caption('Rows compare the retrieved excerpts. An empty cell means this result found no cited excerpt for that source.')
+    if any(cell.get('exact_excerpt_only') for row in comparison['rows'] for cell in row['cells']):
+        st.caption('Some cells use exact excerpts because a generated statement added or changed a numeric detail.')
+    for row in comparison['rows']:
+        with st.expander('Inspect evidence for ' + literal_markdown(row['topic']), icon=':material/format_quote:'):
+            for cell in row['cells']:
+                passage = by_id[cell['passage_id']]
+                st.text(cell['quote'])
+                _show_evidence([passage])
+
+
 def _research_answer(answer, reused=False, key_prefix='research'):
-    st.subheader('Research answer' if 'supported' in answer else 'Matching passages')
+    comparison = answer.get('comparison')
+    st.subheader('Source comparison' if comparison else 'Research answer' if 'supported' in answer else 'Matching passages')
     st.text(answer['question'])
     observation = answer.get('model_observation')
     if isinstance(observation, dict) and observation.get('version') == 'ollama-model-observation-v1':
@@ -179,6 +218,8 @@ def _research_answer(answer, reused=False, key_prefix='research'):
     if answer.get('supported') is False:
         st.info('The retrieved passages do not provide enough evidence to answer this question.')
     passages = answer['passages']
+    if comparison:
+        _render_source_comparison(comparison, passages)
     by_id = {passage['id']: passage for passage in passages}
     labels = {p['id']: f'Source {index:02}' for index, p in enumerate(passages, 1)}
     for index, claim in enumerate(answer.get('claims', []), 1):
@@ -190,11 +231,13 @@ def _research_answer(answer, reused=False, key_prefix='research'):
                 for passage in cited:
                     st.caption(labels[passage['id']])
                     _show_evidence([passage])
-    with st.expander('All retrieved passages', expanded='supported' not in answer):
+    with st.expander('All retrieved passages', expanded='supported' not in answer and not comparison):
         _show_evidence(passages, numbered=True)
     trace = answer.get('retrieval', {})
     if isinstance(trace, dict) and all(type(trace.get(key)) is int and trace[key] >= 0
             for key in ('passages_searched', 'embeddings_reused', 'embeddings_created')):
+        if trace.get('ranking') == 'hybrid':
+            st.caption('Retrieval combined keyword and semantic rankings.')
         st.caption(f"{trace['passages_searched']:,} passages searched · {len(passages)} retrieved · "
                    f"{trace['embeddings_reused']:,} embeddings reused · {trace['embeddings_created']:,} created")
     _show_generation_context(answer)
@@ -234,8 +277,84 @@ def _show_research_result(scope=None, reused=False):
               help='Clear the current browser result and its exports. Saved research, articles and analyses are kept.', icon=':material/close:')
 
 
+def _remove_comparison_source(article_id):
+    st.session_state['research_comparison_ids'] = [ident for ident in st.session_state.get('research_comparison_ids', [])
+                                                  if ident != article_id]
+
+
+def _comparison_selection(selected_ids, all_matches):
+    current = [] if all_matches else list(selected_ids)
+    kept_ids = st.session_state.get('research_comparison_ids', [])
+    articles = load_articles(kept_ids)
+    available = [article['id'] for article in articles]
+    if available != kept_ids:
+        st.session_state['research_comparison_ids'] = available
+        st.info('A source that was removed from the library was also removed from this comparison list.')
+    additions = list(dict.fromkeys([*available, *current]))
+    if current and st.button('Keep selected for comparison', key='research_keep_comparison',
+            disabled=additions == available or len(additions) > MAX_SOURCES,
+            help='Keep up to five sources here while you change library filters or pages.'):
+        st.session_state['research_comparison_ids'] = additions
+        st.rerun()
+    if current and len(additions) > MAX_SOURCES:
+        st.caption('Remove an article from the comparison list or narrow the current selection to add more.')
+    if not articles:
+        return current
+    st.caption(f'{len(articles)} kept for comparison across filters and pages')
+    for article in articles:
+        title, remove = st.columns([5, 1], vertical_alignment='center')
+        title.text(article['title'])
+        remove.button('Remove', key=f"research_remove_comparison_{article['id']}",
+                      on_click=_remove_comparison_source, args=(article['id'],), help=literal_markdown(article['title']))
+    if st.button('Clear comparison list', key='research_clear_comparison'):
+        st.session_state['research_comparison_ids'] = []
+        st.rerun()
+    return available
+
+
+def _comparison_task(selected_ids, all_matches, model, embedding_model, ready, client, revision):
+    st.caption('Compare two to five reports on a shared question. Experimental.')
+    comparison_ids = _comparison_selection(selected_ids, all_matches)
+    scope = (model, embedding_model, tuple(comparison_ids), revision, client.base_url, CONTEXT_POLICY_VERSION, 'comparison')
+    eligible = MIN_SOURCES <= len(comparison_ids) <= MAX_SOURCES
+    if not eligible:
+        st.info('Choose two to five individual articles to compare.')
+    if not ready or not embedding_model:
+        st.caption('Choose an installed analysis model and search model in Research settings.')
+    with st.form('source_comparison'):
+        question = st.text_area('Comparison question', max_chars=2000, height=110,
+                                placeholder='For example: What did each report say about the cost and timeline?')
+        submitted = st.form_submit_button('Compare selected articles', type='primary',
+                                          disabled=not eligible or not ready or not embedding_model)
+    if not submitted:
+        return scope, False
+    try:
+        started = perf_counter()
+        articles = load_articles(comparison_ids)
+        if len(articles) != len(comparison_ids):
+            raise IntelligenceError('One selected article was removed. Update your selection and try again.')
+        with st.spinner('Comparing the selected reports...'):
+            observed_names = [model, embedding_model]
+            before = observe_models(client.base_url, observed_names)
+            compared = compare_sources(question, articles, model, embedding_model, client)
+            compared = dict(compared, model_observation=model_observation(
+                before, observe_models(client.base_url, observed_names)),
+                elapsed_seconds=perf_counter() - started,
+                completed_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                source_scope=dict(selected_article_ids=comparison_ids,
+                    searched_article_ids=[article['id'] for article in articles],
+                    source_fingerprints={article['id']: article_fingerprint(article) for article in articles},
+                    library_revision=revision, mode='Compare sources', embedding_model=embedding_model,
+                    context_policy=CONTEXT_POLICY_VERSION))
+        st.session_state['ai_research'] = dict(scope=scope, result=compared, action='Compare sources')
+        st.session_state.pop('ai_research_error', None)
+    except IntelligenceError as exc:
+        st.session_state['ai_research_error'] = dict(scope=scope, message=str(exc))
+    return scope, True
+
+
 def render_intelligence(overview):
-    page_header('Research', 'Research workspace', 'Summarize an article or ask a question about the sources you choose.')
+    page_header('Research', 'Research workspace', 'Summarize articles, ask questions, or compare the sources you choose.')
     if research_navigation():
         return
     if not overview['total']:
@@ -381,7 +500,11 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
         st.session_state['research_all_matches'] = False
     if not items:
         empty_state('No matching sources', 'Try a different keyword, publisher, or topic.')
-        _show_research_result()
+        comparison_scope = None
+        if st.session_state.get('research_comparison_ids'):
+            st.subheader('Compare sources')
+            comparison_scope, _ = _comparison_task([], False, model, embedding_model, ready, client, overview['revision'])
+        _show_research_result(comparison_scope)
         return
 
     by_id = {article['id']: article for article in items}
@@ -390,11 +513,11 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
     if result['total'] > 100:
         st.session_state['research_all_matches'] = False
     all_matches = st.checkbox('Include every match (up to 100 articles)',
-                               disabled=result['total'] > 100, key='research_all_matches',
+                               disabled=result['total'] > 100, key='research_all_matches', persist_state='session',
                                help='Explicitly use all filtered matches, including articles on other pages. These are keyword/filter matches, not a guarantee of relevance.')
     selected_ids = st.multiselect('Articles to use', list(by_id),
                                   format_func=lambda value: by_id[value]['title'], key='research_selected_ids',
-                                  disabled=all_matches, placeholder='Choose articles about the same topic or event',
+                                  disabled=all_matches, persist_state='session', placeholder='Choose articles about the same topic or event',
                                   help='Nothing is included in a question until you select it. Clear this selection to stop using these articles.')
     candidates = library_page(page_size=100, **filters)['items'] if all_matches else items
     research_ids = [article['id'] for article in candidates] if all_matches else selected_ids
@@ -408,12 +531,10 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
     else:
         st.caption('No articles selected for questions or batch summaries. You can still open one article summary below.')
     st.subheader('2. Choose a task')
-    insights_tab, ask_tab = st.tabs(['Article summaries', 'Ask a question'])
+    insights_tab, ask_tab, compare_tab = st.tabs(['Article summaries', 'Ask a question', 'Compare sources'])
     with ask_tab:
         st.write('Ask about the articles selected above. You do not need to generate their summaries first.')
         st.caption(f"This question will search {len(research_ids):,} {'article' if len(research_ids) == 1 else 'articles'} out of {overview['total']:,} in your library. Other articles are outside this answer's scope.")
-        scope = (model, embedding_model, tuple(research_ids), overview['revision'], client.base_url,
-                 CONTEXT_POLICY_VERSION)
         with st.form('article_question'):
             question = st.text_area('Research question', max_chars=2000, height=110,
                                     placeholder='For example: What did these reports announce, and which details do they support?')
@@ -421,8 +542,13 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
             st.caption('Answer with citations writes a source-backed response. Search passages only finds original excerpts.')
             fresh = st.checkbox('Generate a fresh result', value=False,
                                 help='Otherwise an identical question reuses its last result in this session, while the sources, models and mode are unchanged.')
+            hybrid = st.checkbox('Hybrid retrieval (experimental)', value=False,
+                                 help='Combine keyword and semantic rankings within the articles you selected.')
             submitted = st.form_submit_button('Research', type='primary', icon=':material/arrow_upward:',
                                               disabled=bool(error) or not embedding_model or not research_ids)
+        ranking = 'hybrid' if hybrid else 'semantic'
+        scope = (model, embedding_model, tuple(research_ids), overview['revision'], client.base_url,
+                 CONTEXT_POLICY_VERSION, ranking, ANSWER_POLICY_VERSION if action == 'Answer with citations' else None)
         if not research_ids:
             st.info('Choose articles above before asking a question. Unselected articles will not be searched.')
         if not embedding_model or error:
@@ -447,9 +573,9 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
                     if action == 'Search passages':
                         trace = {}
                         answer = dict(question=question.strip(), model=embedding_model, passages=semantic_search(
-                            question, selected_articles, embedding_model, client, stats=trace), retrieval=trace)
+                            question, selected_articles, embedding_model, client, stats=trace, ranking=ranking), retrieval=trace)
                     else:
-                        answer = answer_question(question, selected_articles, model, embedding_model, client)
+                        answer = answer_question(question, selected_articles, model, embedding_model, client, ranking=ranking)
                     answer = dict(answer, model_observation=model_observation(
                         before_models, observe_models(client.base_url, observed_names)))
                     answer = dict(answer, elapsed_seconds=perf_counter() - started,
@@ -465,7 +591,10 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
                 st.session_state['ai_research_error'] = dict(scope=scope, message=str(exc))
         elif submitted and reused:
             st.session_state.pop('ai_research_error', None)
-        _show_research_result(scope, reused)
+
+    with compare_tab:
+        comparison_scope, compare_submitted = _comparison_task(
+            selected_ids, all_matches, model, embedding_model, ready, client, overview['revision'])
 
     with insights_tab:
         heading, analyze = st.columns([3, 1], vertical_alignment='center')
@@ -509,3 +638,10 @@ def _render_research_workspace(overview, model, embedding_model, client, ready, 
             else:
                 empty_state('No summary saved for this article',
                             'Choose Summarize this article to generate one.' if ready else 'Connect a local model in Research settings below to generate a summary.')
+
+    active = st.session_state.get('ai_research', {})
+    failure = st.session_state.get('ai_research_error', {})
+    if compare_submitted or (not submitted and (active.get('action') == 'Compare sources'
+            or failure.get('scope', (None,))[-1] == 'comparison')):
+        scope = comparison_scope
+    _show_research_result(scope, reused)
