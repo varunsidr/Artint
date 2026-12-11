@@ -42,3 +42,7 @@ git push origin main
 The updated workflow defines Windows/Python 3.13, Ubuntu/Python 3.13 and disposable Docker jobs. It runs on pushes, pull requests and manual dispatch. Actions are pinned to release commits; jobs exercise browser policies, tests, the offline demo and installation paths. The [three-job run](https://github.com/varunsidr/Artint/actions/runs/41449916277) succeeded for `dc6ef1e`. After another push, check that the successful run matches the new commit; an earlier green run does not verify later source changes.
 
 Keep the changelog under **Unreleased** until an explicitly scoped release is ready. Human-reviewed extraction/answer-quality gates remain open. Do not attach publisher caches, personal libraries or benchmark timing results as evidence that those quality targets have passed. A source push does not imply a tag, GitHub release or container-image publication.
+
+## Publish a product demo
+
+Use a dedicated [GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) for the finished demo MP4 and captions. Keep the recording, edit cache, production kit, and other local artifacts under `output/`. Review the video for private library content and verify that any campaign example is labeled fictional. Link to the published release or its download from the [product demo page](product-demo.md) after checking the link while signed out.

@@ -10,6 +10,7 @@ The user's downloaded private progress file was inspected on 2026-11-09. It reco
 2. Choose a task:
    - **Article summaries**: choose one **Article** and select **Summarize this article** for a summary, takeaways and citations. A chat model is enough. To summarize several, select up to 25 under **Articles to use** and choose **Summarize selected articles**. Each gets its own analysis; this does not establish a relationship between stories.
    - **Ask a question**: select the relevant sources under **Articles to use**, inspect **Review selected articles**, and ask a specific question. For example, “What collaboration did these reports announce, and what amounts or dates do they give?” Article summaries are not a prerequisite. Questions need an embedding model; generated answers also need a chat model.
+   - **Compare sources**: individually select two to five reports and ask a shared question. Inspect the excerpt behind each finding and save or export the comparison. See the [media planning example](product-demo.md#the-campaign-example).
    - **Search passages**, inside Ask a question: find original excerpts without generating an answer. This still needs the embedding model.
 3. Inspect the cited passages. Use **Save research** to keep a completed question/result, or download its brief. Reopen it through **Saved research**. Article summaries are stored separately with their articles.
 

@@ -175,6 +175,8 @@ Exit: users can verify each comparison against its quoted text; unsupported rela
 
 ## Phase 6: qualitative pilot and capture improvements
 
+The [media planning pilot proposal](product-demo.md#proposed-client-pilot) starts with one team and one recurring brief. It measures time to a reviewable draft, verifiable material claims, and substantive corrections. Reusable brief formats, shared workspaces, and access controls are candidates for follow-up based on the pilot.
+
 Recruit approximately five target users after portable installation and saved-session workflows pass. Run a two-week qualitative study with declared tasks and consented observations. Record setup failures, completion steps, citation errors, return use and user explanations. Describe these as observations about this cohort, not statistically established retention or market demand. Compare task times only when the tasks and method are comparable.
 
 Use observed capture friction to choose a bookmarklet or extension, saved searches and feed subscriptions. First establish the bounded authenticated local capture interface; never expose a writable unauthenticated localhost endpoint to arbitrary webpages. A URL handoff must not execute page-supplied scripts or bypass access checks. Build retry/restart/cancellation semantics on the existing local job approach.

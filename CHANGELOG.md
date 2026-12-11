@@ -14,6 +14,8 @@ Changes under **Unreleased** have not been included in a tagged release. Verific
 
 ### Added
 
+- Documented the media planning product demo, its fictional campaign, the frozen development evaluation, and the proposed one-team pilot.
+
 - The research evaluator can batch-grade frozen answers and exported comparisons with a distinct local Ollama model. It binds verdicts to in-scope excerpts, records grader identity and failures, and creates a review queue with random controls. A separate offline command calibrates answer judgments against human labels from the same run.
 
 - The comparison list can keep up to five individually selected sources across search changes and pages. Review and remove those sources from the Compare sources tab.

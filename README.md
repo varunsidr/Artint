@@ -1,8 +1,12 @@
-# Article Intelligence
+# Artint
 
-A local research workspace for collecting articles, comparing coverage, and returning to the evidence. Save reading copies, organize your notes, explore a collection, and optionally ask a local model questions with passage citations.
+Artint is a local-first AI research workspace. Build a library, compare selected reports, and turn your findings into a cited brief that a reviewer can trace back to the saved passages.
 
-Built with Python, Streamlit, SQLite, Playwright, and Ollama. Intended for personal research on your own machine.
+Artint runs on your own machine with Python, Streamlit, SQLite, Playwright, and optional Ollama. It supports independent research and workflows such as media planning, where a team needs to reconcile figures and explain the evidence behind a recommendation.
+
+## Product demo
+
+The [2:50 media planning walkthrough](docs/product-demo.md) follows a fictional connected TV campaign from three source reports to a cited brief. It shows how Artint checks forecast against measured reach, handles a question outside the reports' scope, and keeps the evidence with the exported result.
 
 ![Article library in dark mode, using synthetic demo content](docs/images/library-dark.png)
 
@@ -13,7 +17,7 @@ Built with Python, Streamlit, SQLite, Playwright, and Ollama. Intended for perso
 - **Explore any topic.** General analytics links publication trends, publisher share, saved topics, analysis status and reading profiles. Track 30-day publication momentum, compare topic labels by publisher, and inspect metadata/capture readiness. Choose the specialist AI investment view for company mentions and six inspectable coverage lenses.
 - **Discover collection themes.** The optional experimental **Analytics → Topic discovery** workspace clusters article embeddings, shows an interactive topic map, finer subtopics, representative sources, unassigned articles and publication-share comparisons. Browse a subtopic while retaining its parent theme, inspect sampled evidence and download the result. Install the [optional backend](docs/topic-discovery.md); no chat model is required.
 - **Keep your own research.** Add notes, personal tags, project collections, and highlights anchored to a particular text revision.
-- **Use local AI when you need it.** Generate cited summaries and takeaways, search semantically, ask questions across saved articles through Ollama, save/reopen the original answer and cited passages offline, and download a Markdown brief or complete JSON result.
+- **Ask questions and compare sources.** Use Ollama for cited summaries and answers, search saved passages, and compare two to five selected reports side by side in the experimental **Compare sources** workspace. Save and reopen the original result with its evidence offline, or download a Markdown brief or JSON.
 - **Take your work with you.** Export filtered metadata, download reading PDFs, or back up and restore the library with annotations and saved analyses.
 
 Library search, reading, notes, exports, and coverage analytics work without a running model. Themes support light and dark appearances.
@@ -132,11 +136,13 @@ The [research evaluation harness](docs/research-evaluation.md) freezes source ha
 .\.venv\Scripts\python.exe scripts/evaluate_research.py run --corpus tests/fixtures/research/synthetic-v1.json --output output/evaluations/my-research-smoke --engine fixture --mode retrieval
 ```
 
-Open `output/evaluations/my-research-smoke/report.md`. The 24 original synthetic cases and scripted fixture engine test the harness, not real-world model quality. Actual Ollama runs are explicit. The [2026-11-11 live diagnostic](docs/validation.md#full-synthetic-live-model-diagnostic--2026-11-11) completed all 24 retrieval and 24 answer cases without runtime failures, with stable model inventories. It exposed one synthetic abstention mismatch: timetable claims were returned for a question about actual passenger numbers. All 46 batch-generated claims remain unreviewed. A separate two-source live result retained identical evidence/metadata through save, reopen and isolated backup/restore. Human-reviewed development/held-out quality remains pending. Persistent hybrid retrieval, complete model/prompt identity tracking and evaluated claim comparison remain planned.
+Open `output/evaluations/my-research-smoke/report.md`. The 24 original synthetic cases and scripted fixture engine test the harness, not real-world model quality. Actual Ollama runs are explicit. The [2026-11-11 live diagnostic](docs/validation.md#full-synthetic-live-model-diagnostic--2026-11-11) completed all 24 retrieval and 24 answer cases without runtime failures, with stable model inventories. It exposed one synthetic abstention mismatch: timetable claims were returned for a question about actual passenger numbers. All 46 batch-generated claims remain unreviewed. A separate two-source live result retained identical evidence/metadata through save, reopen and isolated backup/restore.
 
 The authoring tools snapshot selected saved sources, draft proposed questions, and create offline case or batch pages for human gold review. Batch review includes full saved copies, explicit decisions, source-family checks and resumable exports. See the [batch workflow](docs/research-evaluation.md#review-suggestions-as-one-batch) and [gold-authoring workflow](docs/research-evaluation.md#prepare-real-development-proposals-and-review-gold-labels).
 
 On December 8, 2026, the private development set was frozen after primary review of all 60 cases. A paired local Qwen run raised abstentions on unanswerable questions from 15/20 to 20/20. Both runs returned cited claims for all 40 answerable questions and retrieved the same ranked passages for all 60 cases. Publisher text and review files stay local. Independent claim grading and held-out testing are pending. See the [development plan](docs/ai-development-plan.md#resume-ledger).
+
+In a later comparison on that frozen set, experimental hybrid retrieval found sufficient evidence within six passages for **40/40** answerable questions, compared with **39/40** for semantic retrieval. Both modes abstained on **20/20** unanswerable questions. See the [evaluation context](docs/product-demo.md#development-evaluation).
 
 The [next development cycle](docs/roadmap.md#next-development-cycle) retains human review and a measured same-story research workflow as the answer-quality gates. The user separately authorized [experimental corpus discovery](docs/topic-discovery.md): it now uses article embeddings, density clustering, source-derived keywords, outliers, exact-copy accounting and inspectable representatives. Coverage analytics still counts saved per-article labels; the two views have separate meanings. BERTopic, Contextual Top2Vec and newer research are documented comparison candidates; no competitor parity or real-world topic-quality result is claimed.
 
@@ -158,6 +164,7 @@ Use sources you are authorized to access and reproduce. Capture respects robots 
 
 ## Project documentation
 
+- [Product demo and pilot](docs/product-demo.md) covers the media planning walkthrough, development evaluation, and proposed pilot.
 - [Applied AI plan and Sol handoff](docs/ai-development-plan.md): ordered work packages for retrieval, answer quality, cross-source comparison and measured usefulness, with a resume ledger.
 - [Proposed next-release plan](docs/roadmap.md): detailed evaluation, portability, retrieval, saved research and cross-publisher comparison contracts.
 - [Installation and recovery](docs/installation.md): Windows, Linux and Compose setup, diagnostics, model connectivity and backups.
